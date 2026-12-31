@@ -64,5 +64,7 @@ void run_types(void *(*find)(const char *), FILE *out)
 	fprintf(out, "%d %d\n", F(raised_flags)(0.1, 0.1), F(raised_flags)(2, 2));
 	long value = 77;
 	for (int i = 0; i < 4; i++) fprintf(out, "%ld ", F(checked_switch)(i));
+	for (long i = 0; i < 4; i++)
+		fprintf(out, "%ld %ld %ld ", F(sum_squares_after)(i), F(sum_squares)(i), F(add_squares)(i, 7));
 	fprintf(out, "%ld\n", F(load_signed)(&value));
 }

@@ -281,7 +281,7 @@ impl<'a> FrameWalk<'a> {
             || (branch == BranchKind::JumpIndirect && targets.is_empty());
         for target in targets {
             match self.index.get(&target).copied() {
-                Some(j) => self.visit(j, next, addr)?,
+                Some(j) => self.visit(j, next),
                 None if matches!(branch, BranchKind::CondJump(_)) => {
                     let reason = format!("conditional branch outside function {target:#x}");
                     return Err(PlanError::new(addr, reason));
@@ -299,9 +299,6 @@ impl<'a> FrameWalk<'a> {
                 let reason = format!("unbalanced stack pointer at exit ({sp})");
                 return Err(PlanError::new(addr, reason));
             }
-            None if leaves => {
-                return Err(PlanError::new(addr, "unknown stack pointer at exit"));
-            }
             _ => {}
         }
         if matches!(branch, BranchKind::Call(target) if self.noreturn.contains(&target)) {
@@ -314,22 +311,19 @@ impl<'a> FrameWalk<'a> {
                     "function ends with a call; declare the called function as _Noreturn if it never returns",
                 ));
             };
-            self.visit(after, next, addr)?;
+            self.visit(after, next);
         }
         Ok(())
     }
 
-    fn visit(&mut self, i: usize, new: Pointers, from: u64) -> Result<(), PlanError> {
+    fn visit(&mut self, i: usize, new: Pointers) {
         let Some(old) = self.pointers[i] else {
             self.pointers[i] = Some(new);
             self.work.push_back(i);
-            return Ok(());
+            return;
         };
-        if let (Some(a), Some(b)) = (old.sp, new.sp)
-            && a != b
-        {
-            return Err(PlanError::new(from, format!("conflicting stack depths ({a} vs {b})")));
-        }
+        // Arrays of known size in a scope that ends together with the function.
+        self.dynamic |= old.sp != new.sp;
         self.escapes |= old.fp != new.fp;
         let merged = Pointers {
             sp: old.sp.filter(|_| old.sp == new.sp),
@@ -340,7 +334,6 @@ impl<'a> FrameWalk<'a> {
             self.pointers[i] = Some(merged);
             self.work.push_back(i);
         }
-        Ok(())
     }
 
     fn finish(mut self) -> Result<FrameInfo, PlanError> {

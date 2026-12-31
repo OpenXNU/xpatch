@@ -64,6 +64,7 @@ fn inline_calls(
         _ => None,
     });
     f.has_async_frame |= calls.into_iter().any(|target| async_frames.contains(&target));
+    let end = f.insns.last().map(|&(addr, _)| addr + INSN_BYTES);
     let mut free = f.free_address();
     let mut i = 0;
     while let Some(&(addr, insn)) = f.insns.get(i) {
@@ -86,7 +87,8 @@ fn inline_calls(
             return Err(PlanError::new(addr, "exception from outlined code with its own frame"));
         }
         let code = body.iter().flat_map(|&insn| match returns_to {
-            Some(back) => return_to(insn, back),
+            Some(back) if Some(back) == end => leave_through(insn, Insn::Branch(Branch::Trap)),
+            Some(back) => leave_through(insn, Insn::Branch(Branch::Uncond { target: back })),
             None => vec![insn],
         });
         for insn in code {
@@ -100,8 +102,8 @@ fn inline_calls(
     Ok(())
 }
 
-fn return_to(insn: Insn, back: u64) -> Vec<Insn> {
-    let back = Insn::Branch(Branch::Uncond { target: back });
+/// The code does not return if the call was the last instruction, so `back` is a trap then.
+fn leave_through(insn: Insn, back: Insn) -> Vec<Insn> {
     match insn {
         Insn::Branch(Branch::Ret { .. }) => vec![back],
         Insn::Branch(Branch::Uncond { target }) => {

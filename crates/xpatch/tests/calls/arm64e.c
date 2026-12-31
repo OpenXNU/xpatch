@@ -20,7 +20,18 @@ FUNCTION(load_signed,
 	"cmp x16, x17\n b.eq 1f\n brk #0xc472\n"
 	"1: eor x17, x16, x16, lsl #1\n tbz x17, #62, 2f\n brk #0xc472\n"
 	"2: ldr x0, [x16]\n ldp x29, x30, [sp], #16\n .long 0xd65f0fff\n"); /* retab */
+
+/* The first function runs into the second one, and the third one jumps into the middle of it. */
+FUNCTION(sum_squares_after, "add x0, x0, #1\n");
+FUNCTION(sum_squares,
+	"mov x1, #0\n Lnext_square: cbz x0, Lsum\n madd x1, x0, x0, x1\n sub x0, x0, #1\n"
+	"b Lnext_square\n Lsum: mov x0, x1\n ret\n");
+FUNCTION(add_squares, "cbnz x0, Lnext_square\n b Lsum\n");
 #else
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }
 long load_signed(const long *p) { return *p; }
+static long squares(long n, long sum) { return n ? squares(n - 1, sum + n * n) : sum; }
+long sum_squares_after(long n) { return squares(n + 1, 0); }
+long sum_squares(long n) { return squares(n, 0); }
+long add_squares(long n, long sum) { return squares(n, sum); }
 #endif

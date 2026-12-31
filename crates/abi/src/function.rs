@@ -1,3 +1,4 @@
+use crate::exits::{Surroundings, leave_by_jumps};
 use crate::signatures::remove_signatures;
 use arm64::{INSN_BYTES, Reg, RegSet, Shift, SpReg, Width};
 use ir::LiftTrace;
@@ -8,7 +9,7 @@ use macho::{ExceptionTable, Send};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Added instructions get addresses that no library uses.
-const COPY_START: u64 = 1 << 48;
+pub(crate) const COPY_START: u64 = 1 << 48;
 const ASYNC_FRAME: u64 = 1 << 60;
 
 pub struct DecodedFn {
@@ -62,7 +63,9 @@ impl DecodedFn {
         start: u64,
         mut insns: Vec<(u64, Insn)>,
         exceptions: Option<&ExceptionTable>,
+        around: Surroundings,
     ) -> Self {
+        leave_by_jumps(&mut insns, around);
         remove_signatures(&mut insns);
         remove_markers(&mut insns);
         remove_saved_return_addresses(&mut insns);

@@ -2,6 +2,7 @@ use crate::async_args::{AsyncAbi, AsyncArgs, AsyncExit, STACK_ON_X86_64, add_hid
 use crate::async_functions::find_async_functions;
 use crate::call_slots::set_stack_slots;
 use crate::direct_calls::{Calls, find_calls};
+use crate::exits::check_targets;
 use crate::frame::{self, PlanError};
 use crate::function::DecodedFn;
 use crate::indirect::possible_args;
@@ -9,7 +10,7 @@ use crate::noreturn::find_noreturn;
 use crate::register_use::find_users;
 use crate::registers::summarize_registers;
 use crate::solve::iterate_liveness;
-use crate::stack_args::StackSlots;
+use crate::stack_args::{StackSlots, propagate_caller_arg_bytes};
 use arm64::RegSet;
 use isa::branch::Branch;
 use isa::{BranchKind, Effects, Insn};
@@ -229,6 +230,7 @@ pub fn plan_program(
     } else {
         find_users(funcs, &effects, STACK_ON_X86_64)
     };
+    check_targets(funcs, &effects, outside)?;
     let mut info = collect_fn_info(funcs, effects, outside, &noreturn, &async_functions)?;
     for start in pointed.difference(&async_functions) {
         if let Some(fi) = info.get_mut(start) {
@@ -364,36 +366,4 @@ fn collect_fn_info(
         );
     }
     Ok(map)
-}
-
-fn propagate_caller_arg_bytes(funcs: &BTreeMap<u64, DecodedFn>, info: &mut BTreeMap<u64, FnInfo>) {
-    // Longer chains of jumps contain a cycle.
-    for _ in 0..=funcs.len() {
-        let mut changed = false;
-        for (&start, f) in funcs {
-            let need = needed_arg_bytes(start, f, info);
-            if let Some(fi) = info.get_mut(&start).filter(|fi| need > fi.caller_arg_bytes) {
-                fi.caller_arg_bytes = need;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-}
-
-fn needed_arg_bytes(start: u64, f: &DecodedFn, info: &BTreeMap<u64, FnInfo>) -> u32 {
-    let own = &info[&start];
-    let jumps = f.insns.iter().zip(&own.effects).filter_map(|(&(addr, _), e)| match e.branch {
-        BranchKind::Jump(target) if target != start => Some((addr, info.get(&target)?)),
-        _ => None,
-    });
-    let needed = jumps.map(|(addr, callee)| {
-        // An async function has removed its own arguments before it jumps, or uses their place.
-        let sp = own.async_exits.as_ref().and_then(|exits| exits.get(&addr));
-        let bytes = i64::from(callee.caller_arg_bytes) + sp.copied().unwrap_or(0);
-        u32::try_from(bytes).unwrap_or(0)
-    });
-    needed.fold(own.caller_arg_bytes, u32::max)
 }

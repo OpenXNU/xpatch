@@ -5,6 +5,7 @@ mod async_functions;
 mod call_slots;
 mod code_refs;
 mod direct_calls;
+mod exits;
 mod frame;
 mod frame_index;
 mod function;
@@ -24,6 +25,7 @@ mod stack_args;
 
 pub use async_args::{AsyncAbi, AsyncArgs, AsyncExit};
 pub use code_refs::find_code_refs;
+pub use exits::{Shared, Surroundings};
 pub use frame::{PlanError, STACK_ALIGN, uses_caller_stack};
 pub use function::{DecodedFn, LandingPad, Message, SelectChain, SymbolAddress};
 pub use liveness::{

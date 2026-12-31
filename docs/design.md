@@ -63,7 +63,7 @@ If the function takes a format string, `%Lf` is replaced with `%lf` before the c
 
 An exported variadic function gets its arguments in x86_64 registers and has to write them to the arm64 stack. The generated code finds their types by reading the format string when the function is called.
 
-Falling off the end of a function without a return or unconditional branch fails the build.
+A function that runs into the next one ends with a jump to it. If assembly code jumps into the middle of another function, it gets its own copy of that function.
 
 The size of the stack frame is computed from the changes to `sp` and the accesses through `sp` and `x29`. The frame is allocated on the normal x86_64 stack. Arguments on the stack are read from the caller's frame.
 

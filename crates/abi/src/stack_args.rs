@@ -1,5 +1,6 @@
 use crate::frame::{Pointers, STACK_ALIGN};
 use crate::function::DecodedFn;
+use crate::liveness::FnInfo;
 use arm64::{PhysReg, Reg, SpReg};
 use ir::ByteRange;
 use isa::load_store::LoadStore;
@@ -259,4 +260,39 @@ fn is_store(insn: Insn) -> bool {
                 | LoadStore::VecPair { load: false, .. }
         )
     )
+}
+
+pub(crate) fn propagate_caller_arg_bytes(
+    funcs: &BTreeMap<u64, DecodedFn>,
+    info: &mut BTreeMap<u64, FnInfo>,
+) {
+    // Longer chains of jumps contain a cycle.
+    for _ in 0..=funcs.len() {
+        let mut changed = false;
+        for (&start, f) in funcs {
+            let need = needed_arg_bytes(start, f, info);
+            if let Some(fi) = info.get_mut(&start).filter(|fi| need > fi.caller_arg_bytes) {
+                fi.caller_arg_bytes = need;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+fn needed_arg_bytes(start: u64, f: &DecodedFn, info: &BTreeMap<u64, FnInfo>) -> u32 {
+    let own = &info[&start];
+    let jumps = f.insns.iter().zip(&own.effects).filter_map(|(&(addr, _), e)| match e.branch {
+        BranchKind::Jump(target) if target != start => Some((addr, info.get(&target)?)),
+        _ => None,
+    });
+    let needed = jumps.map(|(addr, callee)| {
+        // An async function has removed its own arguments before it jumps, or uses their place.
+        let sp = own.async_exits.as_ref().and_then(|exits| exits.get(&addr));
+        let bytes = i64::from(callee.caller_arg_bytes) + sp.copied().unwrap_or(0);
+        u32::try_from(bytes).unwrap_or(0)
+    });
+    needed.fold(own.caller_arg_bytes, u32::max)
 }
