@@ -81,6 +81,7 @@ static void run_stack(int translated, FILE *out)
 {
 	fprintf(out, "%ld ", F(recursive_array)(3, 40));
 	fprintf(out, "%ld %ld ", F(arrays_in_loop)(50), F(aligned_array)(5));
+	fprintf(out, "%ld %d ", F(array_of_known_size)(9), F(different_call_sites)());
 	for (long k = 0; k < 40; k++) fprintf(out, "%ld ", F(masked_indexes)(k * k, k - 7));
 	fprintf(out, "%ld ", F(many_calls)(3000000));
 	fprintf(out, "%ld\n", F(argument_address)(1, 0, 0, 0, 0, 0, 0, 0, 3, 4));

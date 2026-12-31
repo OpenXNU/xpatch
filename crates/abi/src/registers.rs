@@ -28,7 +28,8 @@ pub(crate) fn summarize_registers(
     if !f.landing_pads.is_empty() {
         used |= RegSet::gp(0..=1);
     }
-    let mut can_stop = false;
+    // A function without a return does not restore anything.
+    let mut can_stop = noreturn.contains(&f.start);
     for &e in effects {
         can_stop |= match e.branch {
             BranchKind::Trap => true,

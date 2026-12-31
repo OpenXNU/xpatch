@@ -10,17 +10,34 @@ use std::slice;
 const EXCEPTION: Reg = Reg::from_bits(0);
 const SELECTOR: Reg = Reg::from_bits(1);
 
+fn handled_types(table: &ExceptionTable) -> impl Iterator<Item = &TypeInfo> {
+    let handlers = table.call_sites.iter().flat_map(|site| &site.handlers);
+    handlers.flat_map(|handler| match handler {
+        Handler::Catch { type_info, .. } => slice::from_ref(type_info),
+        Handler::AllExcept(types) => types,
+    })
+}
+
+/// The personality functions, and types from other libraries.
+pub fn used_symbols<'a>(
+    tables: impl Iterator<Item = &'a ExceptionTable>,
+) -> impl Iterator<Item = &'a str> {
+    tables.flat_map(|table| {
+        let types = handled_types(table).filter_map(|type_info| match type_info {
+            TypeInfo::Imported(name) => Some(name),
+            _ => None,
+        });
+        types.chain([&table.personality]).map(String::as_str)
+    })
+}
+
 pub fn emit_type_infos<'a>(
     ir: &mut IrBuilder,
     addresses: &Addresses<'_>,
     tables: impl Iterator<Item = &'a ExceptionTable>,
 ) -> Result<(), LiftError> {
-    let handlers = tables.flat_map(|table| &table.call_sites).flat_map(|site| &site.handlers);
-    let types = handlers.flat_map(|handler| match handler {
-        Handler::Catch { type_info, .. } => slice::from_ref(type_info),
-        Handler::AllExcept(types) => types,
-    });
-    let local: BTreeSet<u64> = types
+    let local: BTreeSet<u64> = tables
+        .flat_map(handled_types)
         .filter_map(|type_info| match type_info {
             TypeInfo::Local(addr) => Some(*addr),
             _ => None,

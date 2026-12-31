@@ -1,5 +1,5 @@
 use crate::addresses::{Addresses, HEADER, external_symbol, offset};
-use crate::exceptions::emit_type_infos;
+use crate::exceptions::{emit_type_infos, used_symbols};
 use crate::func::segment_symbol;
 use core::fmt::Write as _;
 use core::ops::Range;
@@ -127,7 +127,9 @@ fn emit_externals(
     called: &BTreeSet<&str>,
 ) {
     let personalities = image.exceptions.values().map(|table| &table.personality);
-    let functions = image.stubs.values().chain(personalities).map(String::as_str);
+    let personalities: BTreeSet<&String> = personalities.collect();
+    let is_personality = |name: &str| personalities.iter().any(|&other| other == name);
+    let functions = image.stubs.values().chain(personalities.iter().copied()).map(String::as_str);
     let functions: BTreeSet<&str> = functions.collect();
     let bound = image.fixups.iter().filter_map(|fixup| match fixup {
         Fixup::Bind { vmaddr, symbol, .. } if !image.thread_vars.is_descriptor(*vmaddr) => {
@@ -137,12 +139,13 @@ fn emit_externals(
     });
     let pointers = function_pointers.iter().filter_map(|addr| image.stubs.get(addr));
     let names = bound.chain(pointers).map(String::as_str);
-    let names: BTreeSet<&str> = names.chain(called.iter().copied()).collect();
+    let names = names.chain(called.iter().copied());
+    let names: BTreeSet<&str> = names.chain(used_symbols(image.exceptions.values())).collect();
     let types = image.shared_types.values().map(|ty| &ty.symbol);
     let own: BTreeSet<&str> = image.exports.keys().chain(types).map(String::as_str).collect();
     for name in names {
         let symbol = external_symbol(name);
-        if own.contains(name) {
+        if own.contains(name) && !is_personality(name) {
             continue;
         }
         let linkage =

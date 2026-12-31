@@ -50,6 +50,7 @@ impl Commands<'_> {
         let starts = self.func_starts;
         let mut functions = symbols::parse_function_starts(data, starts, self.text_base, text)?;
         functions.extend(selector_stubs(&self.sections));
+        functions.extend(symbols::lazy_functions(data, self.symtab, &self.sections)?);
         functions.sort_unstable();
         Ok(functions)
     }

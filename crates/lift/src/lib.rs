@@ -13,6 +13,7 @@ mod pointer_calls;
 mod ret_shape;
 mod select_chain;
 mod shared;
+mod slots;
 mod swift_calls;
 mod typed_sends;
 mod undeclared;

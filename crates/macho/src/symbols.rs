@@ -7,7 +7,9 @@ use object::macho::{
     self, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64, SymtabCommand,
 };
 use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+const LAZY_SECTIONS: [&str; 3] = ["__lazy_helpers", "__delay_stubs", "__delay_helper"];
 
 pub(crate) fn parse_function_starts<'a>(
     data: impl ReadRef<'a>,
@@ -80,6 +82,22 @@ pub(crate) fn local_functions<'a>(
         }
     }
     Ok(out)
+}
+
+/// Functions that the linker adds for lazily loaded libraries are only in the symbol table.
+pub(crate) fn lazy_functions<'a>(
+    data: impl ReadRef<'a>,
+    symtab: Option<&SymtabCommand<LittleEndian>>,
+    sections: &[Section],
+) -> Result<BTreeSet<u64>, MachoError> {
+    let sections = sections.iter().filter(|s| LAZY_SECTIONS.contains(&s.sectname.as_str()));
+    let ranges: Vec<_> = sections.map(|s| s.addr..s.addr + s.size).collect();
+    let Some(symtab) = symtab.filter(|_| !ranges.is_empty()) else {
+        return Ok(BTreeSet::new());
+    };
+    let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data)?;
+    let addrs = table.iter().map(|symbol| symbol.n_value(LittleEndian));
+    Ok(addrs.filter(|addr| ranges.iter().any(|range| range.contains(addr))).collect())
 }
 
 pub(crate) fn parse_stubs(

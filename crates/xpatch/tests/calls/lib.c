@@ -102,6 +102,24 @@ long arrays_in_loop(long n)
 	return r;
 }
 
+long array_of_known_size(long x)
+{
+	long n = 8, r = 0;
+	for (long i = 0; i < x; i++) {
+		long a[n];
+		for (long k = 0; k < n; k++) a[k] = k * i;
+		r += sum_and_clear(a, n) + a[n - 1];
+	}
+	return r;
+}
+
+static NOINLINE long call_site(void) { return (long)__builtin_return_address(0); }
+int different_call_sites(void)
+{
+	long first = call_site(), second = call_site();
+	return second > first && second - first < 4096;
+}
+
 long aligned_array(long n)
 {
 	_Alignas(64) long a[16];

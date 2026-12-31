@@ -131,13 +131,14 @@ impl Cache {
         Ok(None)
     }
 
-    /// `is_own` tells which addresses belong to the library, `functions` where imported functions
-    /// start.
+    /// `is_own` tells which addresses belong to the library, and `is_own_code` which of them are not
+    /// stubs. `functions` also accepts imported functions.
     pub(super) fn find_outside(
         &self,
         code: &[u8],
         start: u64,
         is_own: &impl Fn(u64) -> bool,
+        is_own_code: &impl Fn(u64) -> bool,
         functions: &impl Fn(u64) -> bool,
         out: &mut Outside,
     ) -> Result<(), MachoError> {
@@ -151,7 +152,7 @@ impl Cache {
                     let is_load = matches!(step(insn, addr), Step::Load { .. });
                     registers[to] = used.filter(|_| !is_load);
                 }
-                Step::Jump { target, .. } if !is_own(target) && self.is_code(target) => {
+                Step::Jump { target, .. } if !is_own_code(target) && self.is_code(target) => {
                     // Data between the functions can look like a jump.
                     if !out.jumps.contains_key(&target)
                         && let Some(goal) = self.goal(target, functions)?

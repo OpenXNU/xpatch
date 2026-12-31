@@ -19,6 +19,9 @@ use object::LittleEndian as LE;
 use object::macho::MachHeader64;
 use object::read::macho::MachHeader as _;
 
+/// They belong to libobjc, but contain the names and selectors of all libraries.
+const COMMON_SEGMENTS: [&str; 2] = ["__OBJC_RO", "__OBJC_RW"];
+
 impl Image {
     pub fn from_cache(cache: &Cache, name: &str) -> Result<Self, MachoError> {
         let bytes = cache.header(name)?;
@@ -26,6 +29,7 @@ impl Image {
         let mut commands = parse_commands(header, bytes.as_slice(), |segment| {
             cache.read(segment.vmaddr.get(LE), segment.filesize.get(LE).min(segment.vmsize.get(LE)))
         })?;
+        commands.segments.retain(|segment| !COMMON_SEGMENTS.contains(&segment.name.as_str()));
         let linkedit = commands.linkedit;
         let data = cache.part(linkedit)?;
         let mut functions = commands.functions(data)?;

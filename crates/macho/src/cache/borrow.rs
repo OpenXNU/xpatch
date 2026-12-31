@@ -6,7 +6,7 @@ use crate::fixups::Fixup;
 use crate::lazy::LazyLibrary;
 use crate::parse::{MachoError, Section, Segment};
 use core::ops::Range;
-use object::macho::S_ATTR_PURE_INSTRUCTIONS;
+use object::macho::{S_ATTR_PURE_INSTRUCTIONS, S_SYMBOL_STUBS, SECTION_TYPE};
 use std::collections::{BTreeMap, BTreeSet};
 
 const POINTER_BYTES: u64 = 8;
@@ -31,67 +31,63 @@ const fn without_tag(pointer: u64) -> u64 {
 /// A segment that is being put together, with the number of the original one.
 struct Area {
     addrs: Range<u64>,
-    original: Option<usize>,
+    originals: Vec<usize>,
 }
 
 /// Code computes the address of a page first and adds the rest later. So everything that is in
 /// the same page has to be in the same segment.
-fn join_pages(
-    segments: Vec<Segment>,
-    pieces: &BTreeMap<u64, Vec<u8>>,
-) -> Result<Vec<Segment>, MachoError> {
-    let area = |start: u64, len: u64, original| Area {
+fn join_pages(segments: Vec<Segment>, pieces: &BTreeMap<u64, Vec<u8>>) -> Vec<Segment> {
+    let area = |start: u64, len: u64, originals| Area {
         addrs: start / PAGE_BYTES * PAGE_BYTES..(start + len).next_multiple_of(PAGE_BYTES),
-        original,
+        originals,
     };
     let originals = segments.iter().enumerate();
     let mut areas: Vec<Area> =
-        originals.map(|(i, segment)| area(segment.vmaddr, segment.vmsize, Some(i))).collect();
-    areas.extend(pieces.iter().map(|(&start, bytes)| area(start, bytes.len() as u64, None)));
+        originals.map(|(i, segment)| area(segment.vmaddr, segment.vmsize, vec![i])).collect();
+    areas.extend(pieces.iter().map(|(&start, bytes)| area(start, bytes.len() as u64, vec![])));
     areas.sort_by_key(|area| area.addrs.start);
     let mut joined: Vec<Area> = Vec::new();
     for area in areas {
         match joined.last_mut().filter(|last| {
-            let is_new = last.original.is_none() && area.original.is_none();
+            let is_new = last.originals.is_empty() && area.originals.is_empty();
             let end = last.addrs.end + if is_new { MAX_GAP } else { 0 };
             area.addrs.start < end
         }) {
             Some(last) => {
-                if last.original.is_some() && area.original.is_some() {
-                    return Err(MachoError::invalid("two segments use the same page"));
-                }
                 last.addrs.end = last.addrs.end.max(area.addrs.end);
-                last.original = last.original.or(area.original);
+                last.originals.extend(area.originals);
             }
             None => joined.push(area),
         }
     }
     let mut out = Vec::new();
-    for (i, Area { addrs, original }) in joined.into_iter().enumerate() {
+    for (i, Area { addrs, originals }) in joined.into_iter().enumerate() {
         let vmsize = addrs.end - addrs.start;
         let mut content = vec![0; vmsize as usize];
         let mut copy = |start: u64, bytes: &[u8]| {
             let start = (start - addrs.start) as usize;
             content[start..start + bytes.len()].copy_from_slice(bytes);
         };
-        let original = original.map(|index| &segments[index]);
-        if let Some(segment) = original {
+        let originals: Vec<&Segment> = originals.iter().map(|&index| &segments[index]).collect();
+        for segment in &originals {
             copy(segment.vmaddr, &segment.content);
         }
         for (&start, bytes) in pieces.range(addrs.clone()) {
             copy(start, bytes);
         }
         out.push(Segment {
-            name: original.map_or_else(|| format!("__SHARED_{i}"), |segment| segment.name.clone()),
+            name: originals
+                .first()
+                .map_or_else(|| format!("__SHARED_{i}"), |segment| segment.name.clone()),
             vmaddr: addrs.start,
             vmsize,
             fileoff: 0,
             filesize: vmsize,
-            writable: original.is_some_and(|segment| segment.writable),
+            writable: originals.iter().any(|segment| segment.writable),
             content,
         });
     }
-    Ok(out)
+    out
 }
 
 /// Stubs in the cache do not tell which library they belong to, unlike the pointers of a file.
@@ -160,17 +156,24 @@ impl Cache {
     ) -> Result<Outside, MachoError> {
         let segments = &commands.segments;
         let is_own = |addr| is_inside(segments, addr);
-        let functions = |addr| imports.at(addr).is_some() || is_own(addr);
+        let mut stubs = Vec::new();
+        for section in &commands.sections {
+            if section.flags & SECTION_TYPE == u32::from(S_SYMBOL_STUBS.0) {
+                stubs.push(section.addr..section.addr + section.size);
+            }
+        }
+        let is_own_code = |addr| is_own(addr) && !stubs.iter().any(|range| range.contains(&addr));
+        let functions = |addr| imports.at(addr).is_some() || is_own_code(addr);
         let mut out = Outside::default();
         let is_code = |section: &&Section| section.flags & S_ATTR_PURE_INSTRUCTIONS.0 != 0;
         for section in commands.sections.iter().filter(is_code) {
             let code = self.read(section.addr, section.size)?;
-            self.find_outside(&code, section.addr, &is_own, &functions, &mut out)?;
+            self.find_outside(&code, section.addr, &is_own, &is_own_code, &functions, &mut out)?;
         }
         let stubs = out.jumps.iter().filter(|&(_, goal)| *goal == Goal::Message);
         for addr in stubs.map(|(&addr, _)| addr).collect::<Vec<_>>() {
             let code = self.read(addr, MESSAGE_STUB_BYTES)?;
-            self.find_outside(&code, addr, &is_own, &functions, &mut out)?;
+            self.find_outside(&code, addr, &is_own, &is_own_code, &functions, &mut out)?;
         }
         Ok(out)
     }
@@ -273,7 +276,7 @@ impl Cache {
             let next = known.partition_point(|range| range.start <= addr);
             next.checked_sub(1).is_some_and(|index| known[index].contains(&addr))
         };
-        commands.segments = join_pages(std::mem::take(&mut commands.segments), &pieces)?;
+        commands.segments = join_pages(std::mem::take(&mut commands.segments), &pieces);
         commands.sections.extend(message_stubs.iter().map(|&addr| Section {
             segname: String::new(),
             sectname: SELECTOR_STUBS.to_string(),

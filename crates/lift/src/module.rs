@@ -12,8 +12,8 @@ use arm64::RegSet;
 use ir::{INTRINSIC_DECLS, IrBuilder, LiftError};
 use macho::{Image, Retain, Send};
 use patch::{
-    Arm64Layout, CALL_POINTER, Entry, Export, PatchSpec, ResolvedAbis, TypeKind, native_symbol,
-    original_symbol, translated_symbol,
+    Arm64Layout, CALL_POINTER, Entry, Export, LAZY_LOAD, PatchSpec, ResolvedAbis, TypeKind,
+    native_symbol, original_symbol, translated_symbol,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -225,7 +225,8 @@ fn collect_native_regs(
     let regs = |(name, layout): &(String, Arm64Layout)| NativeCallRegs {
         arg_regs: layout.arg_regs,
         ret_regs: layout.ret_regs,
-        clobbered: Convention::C.clobbered,
+        // It is called before the arguments of the real function are used.
+        clobbered: if name == LAZY_LOAD { RegSet::EMPTY } else { Convention::C.clobbered },
         stack_bytes: layout.stack_bytes,
         noreturn: abis.funcs[name].declaration.noreturn,
     };

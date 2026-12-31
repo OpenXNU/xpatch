@@ -1,6 +1,7 @@
 use crate::frame_index::find_indexed_accesses;
 use crate::function::{DecodedFn, falls_through};
 use crate::liveness::{CALLEE_SAVED, EntryAbi};
+use crate::saved_stack::SavedStack;
 use crate::stack_args::{OutgoingSlots, StackSlots, incoming_slots};
 use arm64::{PhysReg, SpReg};
 use ir::{ByteRange, LiftTrace};
@@ -79,6 +80,7 @@ pub(crate) struct Pointers {
     pub sp: Option<i64>,
     /// `None` while x29 still belongs to the caller.
     pub fp: Option<i64>,
+    pub saved: SavedStack,
 }
 
 struct FrameWalk<'a> {
@@ -113,7 +115,7 @@ impl<'a> FrameWalk<'a> {
         noreturn: &'a BTreeSet<u64>,
     ) -> Self {
         let mut pointers = vec![None; f.insns.len()];
-        pointers[0] = Some(Pointers { sp: Some(0), fp: None });
+        pointers[0] = Some(Pointers { sp: Some(0), fp: None, saved: SavedStack::default() });
         Self {
             f,
             effects,
@@ -148,6 +150,7 @@ impl<'a> FrameWalk<'a> {
             let next = Pointers {
                 sp: self.step_sp(addr, now, &effects.trace)?,
                 fp: self.step_fp(addr, now, &effects.trace)?,
+                saved: now.saved.step(now.sp, &effects.trace),
             };
             self.push_successors(i, addr, next, effects.branch)?;
         }
@@ -174,6 +177,7 @@ impl<'a> FrameWalk<'a> {
             (None, Some(copy)) if copy.from == SpReg::FP => {
                 now.fp.map(|fp| fp.saturating_add(copy.offset))
             }
+            (None, Some(copy)) => now.saved.get(copy.from).map(|sp| sp.saturating_add(copy.offset)),
             _ => None,
         };
         match next {
@@ -330,6 +334,7 @@ impl<'a> FrameWalk<'a> {
         let merged = Pointers {
             sp: old.sp.filter(|_| old.sp == new.sp),
             fp: old.fp.filter(|_| old.fp == new.fp),
+            saved: old.saved.merge(&new.saved),
         };
         if merged != old {
             self.pointers[i] = Some(merged);

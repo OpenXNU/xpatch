@@ -5,6 +5,9 @@ use arm64::RegSet;
 use isa::{BranchKind, Effects};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The frame pointer and return address of the caller.
+const LINKS: RegSet = RegSet::gp(29..=30);
+
 pub(crate) fn iterate_liveness(
     funcs: &BTreeMap<u64, DecodedFn>,
     outside: &Outside<'_>,
@@ -75,7 +78,11 @@ fn solve_function(
             }
         }
     }
-    ins[0] - info[&f.start].undefined
+    let entry_in = ins[0] - info[&f.start].undefined;
+    if let Some(own) = info.get_mut(&f.start) {
+        own.links |= ins[0] & LINKS;
+    }
+    entry_in - LINKS
 }
 
 fn step_out(

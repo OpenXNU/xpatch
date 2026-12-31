@@ -187,6 +187,7 @@ Apple builds all libraries of macOS into one large file, the shared cache of dyl
 
 * Stubs and pointers to other libraries are shared by all of them. xpatch copies the ones that the code uses, and finds the names of their targets in the symbol tables.
 * Code contains the addresses of selectors, instead of loading them from `__objc_selrefs`. It loads them again after the translation, because the runtime has to be able to change them.
+* Several segments can be in the same page. Code computes the address of a page only once, so xpatch joins them.
 * Method lists are sorted, combined with the lists of categories and refer to a common table of strings. xpatch restores the original lists, so that the runtime prepares them like those of any other library.
 
 Functions of libraries that are only loaded when they are needed are looked up with `dlsym` at the first call.

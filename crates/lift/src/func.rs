@@ -2,18 +2,18 @@ use crate::addresses::{Addresses, external_symbol};
 use crate::exceptions::{emit_landing_pads, unwind_label};
 use crate::pointer_calls::Callee;
 use crate::ret_shape::{RetShape, direct_symbol, reg_type};
+use crate::slots::emit_slots;
 use crate::{async_functions, cpu, pointer_calls, select_chain, swift_calls};
-use abi::{AsyncArgs, Convention, DecodedFn, FnPlan, ProgramPlan, STACK_ALIGN};
+use abi::{AsyncArgs, Convention, DecodedFn, FnPlan, ProgramPlan};
 use arm64::{INSN_BYTES, PhysReg, RegSet};
 use ir::ops::BinOp;
-use ir::{Flag, IrBuilder, IrType, Label, LiftEnv, LiftError, Resolver, Val};
+use ir::{IrBuilder, IrType, Label, LiftEnv, LiftError, Resolver, Val};
 use isa::Insn;
 use isa::add_sub::AddSub;
 use isa::branch::Branch;
 use macho::{ExceptionTable, Retain};
 use patch::Arm64Layout;
 use std::collections::{BTreeMap, BTreeSet};
-use strum::IntoEnumIterator;
 
 const CALLER_ARGS: &str = "caller_args";
 
@@ -43,7 +43,8 @@ pub fn emit_direct_fn(
         .map(|table| format!(" personality ptr {}", external_symbol(&table.personality)))
         .unwrap_or_default();
     // `_Unwind_Resume` continues with the caller, so that has to stay a function of its own.
-    let noinline = if plan.dynamic_stack || exceptions.is_some() { " noinline" } else { "" };
+    let is_separate = plan.dynamic_stack || !plan.links.is_empty() || exceptions.is_some();
+    let noinline = if is_separate { " noinline" } else { "" };
     let symbol = direct_symbol(f.start);
     let definition = match &plan.async_abi {
         Some(abi) => async_functions::definition(&symbol, &abi.args),
@@ -122,54 +123,7 @@ pub fn emit_direct_fn(
     Ok(())
 }
 
-fn emit_slots(ir: &mut IrBuilder, plan: &FnPlan, convention: Convention) {
-    let is_param = |reg| match &plan.async_abi {
-        Some(abi) => async_functions::has_param(&abi.args, reg),
-        None => true,
-    };
-    for reg in plan.used_regs.iter() {
-        if plan.live_in.contains(reg) && is_param(reg) {
-            ir.alloca_slot(reg, format_args!("%{}", param_name(reg)));
-        } else {
-            ir.alloca_slot(reg, Val::Zero);
-        }
-    }
-    for flag in Flag::iter() {
-        ir.alloca_slot(flag, false);
-    }
-    if !plan.direct_calls.is_empty() {
-        swift_calls::emit_error_slot(ir);
-    }
-    if !plan.pointer_calls.is_empty() {
-        pointer_calls::emit_error_place(ir, convention);
-    }
-    emit_frame(ir, plan);
-}
-
-/// `sp` starts at the end of the frame. The stack arguments, which follow it on arm64, are read
-/// from the memory of the caller instead.
-fn emit_frame(ir: &mut IrBuilder, plan: &FnPlan) {
-    let frame = plan.frame_size;
-    let top = if plan.dynamic_stack {
-        emit_real_stack(ir)
-    } else if frame > 0 {
-        let stack = ir.emit_val(format_args!("alloca [{frame} x i8], align {STACK_ALIGN}"));
-        ir.ptr_offset(stack, frame)
-    } else {
-        return;
-    };
-    let sp = ir.ptr_to_int(top);
-    ir.store_slot(PhysReg::SP, sp);
-}
-
-/// Returns the real stack pointer. The size goes through an empty `asm`, because LLVM would
-/// move an allocation of a known size to another place.
-fn emit_real_stack(ir: &mut IrBuilder) -> Val {
-    let size = ir.emit_val(format_args!("call i64 asm \"\", \"=r,0\"(i64 0)"));
-    ir.emit_val(format_args!("alloca i8, i64 {size}, align {STACK_ALIGN}"))
-}
-
-fn param_name(reg: PhysReg) -> String {
+pub(crate) fn param_name(reg: PhysReg) -> String {
     format!("p_{reg}")
 }
 

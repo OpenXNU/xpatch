@@ -16,6 +16,7 @@ mod noreturn;
 mod outlined;
 mod register_use;
 mod registers;
+mod saved_stack;
 mod select_chain;
 mod signatures;
 mod solve;

@@ -29,6 +29,8 @@ void sort(int *v, size_t n);
 long recursive_array(long n, long depth);
 long arrays_in_loop(long n);
 long aligned_array(long n);
+long array_of_known_size(long x);
+int different_call_sites(void);
 long masked_indexes(unsigned long k, long v);
 long many_calls(long n);
 int format(char *out, size_t n, int a, double b, const char *c, long d, float e);

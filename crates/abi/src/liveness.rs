@@ -115,6 +115,8 @@ pub struct FnPlan {
     pub caller_arg_bytes: u32,
     pub private_frame: bool,
     pub dynamic_stack: bool,
+    /// The registers with the frame pointer and return address of the caller, if they are read.
+    pub links: RegSet,
     pub base_accesses: BTreeSet<u64>,
     pub indexed_accesses: BTreeSet<u64>,
     pub arg_addresses: BTreeMap<u64, i64>,
@@ -148,6 +150,8 @@ pub(crate) struct FnInfo {
     pub caller_arg_bytes: u32,
     pub private_frame: bool,
     pub dynamic_stack: bool,
+    /// The registers with the frame pointer and return address of the caller, if they are read.
+    pub links: RegSet,
     pub base_accesses: BTreeSet<u64>,
     pub indexed_accesses: BTreeSet<u64>,
     pub arg_addresses: BTreeMap<u64, i64>,
@@ -192,6 +196,7 @@ impl FnInfo {
             caller_arg_bytes: self.caller_arg_bytes,
             private_frame: self.private_frame,
             dynamic_stack: self.dynamic_stack,
+            links: self.links,
             base_accesses: self.base_accesses,
             indexed_accesses: self.indexed_accesses,
             arg_addresses: self.arg_addresses,
@@ -348,6 +353,7 @@ fn collect_fn_info(
                 caller_arg_bytes,
                 private_frame: frame.private,
                 dynamic_stack: frame.dynamic,
+                links: RegSet::EMPTY,
                 base_accesses: frame.base_accesses,
                 indexed_accesses: frame.indexed_accesses,
                 arg_addresses: frame.arg_addresses,
