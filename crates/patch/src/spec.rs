@@ -21,26 +21,25 @@ pub struct PatchSpec {
     pub calls_original: bool,
 }
 
-pub fn load_patches(
-    compiler: &Compiler,
-    library: &str,
-) -> Result<BTreeMap<String, PatchSpec>, PatchError> {
+/// The patches of all libraries.
+pub fn load_patches(compiler: &Compiler) -> Result<Vec<PatchSpec>, PatchError> {
     let dir = &compiler.patch_dir;
     let entries = fs::read_dir(dir)
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|e| PatchError::new(dir, e.to_string()))?;
     let mut paths: Vec<PathBuf> = entries.iter().map(fs::DirEntry::path).collect();
     paths.sort();
+    let patches = paths.iter().filter_map(|path| Some((path, patch_kind(path)?)));
+    patches.map(|(path, kind)| load_patch(compiler, path, kind)).collect()
+}
+
+pub fn patches_of(
+    compiler: &Compiler,
+    library: &str,
+) -> Result<BTreeMap<String, PatchSpec>, PatchError> {
     let mut patches = BTreeMap::new();
-    for path in paths {
-        let Some(kind) = patch_kind(&path) else {
-            continue;
-        };
-        let spec = load_patch(compiler, &path, kind)?;
-        if spec.library != library {
-            continue;
-        }
-        let name = spec.function.clone();
+    for spec in load_patches(compiler)?.into_iter().filter(|spec| spec.library == library) {
+        let (name, path) = (spec.function.clone(), spec.path.clone());
         if patches.insert(name.clone(), spec).is_some() {
             return Err(PatchError::new(path, format!("duplicate patch for {name}")));
         }

@@ -10,7 +10,13 @@ Every patch needs a line like this:
 PATCH("libclosed.dylib", "gpu_supported", "10635b28e36a591c");
 ```
 
-The first two arguments are the file name of the library and the name of the function. The third one is the hash printed by `xpatch list`. You can add more hashes if the patch works with several versions of the library.
+`xpatch new-patch` creates a file with it, which only calls the original function:
+
+```shell
+xpatch new-patch libclosed.dylib gpu_supported patches
+```
+
+The first two arguments of `PATCH` are the file name of the library and the name of the function. The third one is the hash printed by `xpatch list`. You can add more hashes if the patch works with several versions of the library.
 
 You don't need to install `xpatch.h`, xpatch adds it to the include path when it compiles the patch.
 
@@ -32,11 +38,17 @@ When a new version of the library changes the function, you will get an error:
 error: gpu_supported changed: found 93c1b5e07a2d4f18; review the patch
 ```
 
-Check that your patch is still correct for the new version and add the new hash to the `PATCH` line.
+`xpatch check-patches` lists all patches with this problem:
+
+```shell
+xpatch check-patches patches libclosed.dylib
+```
+
+Check that your patches are still correct for the new version, then run it again with `--accept` to add the new hashes to the `PATCH` lines. You don't have to name the libraries of macOS if you use `--cache`.
 
 ## Functions without a name
 
-Functions that are not exported are shown as `-` by `xpatch list`. To patch one of them, choose a name yourself and use it both in the `PATCH` line and in your code. The function is found by its hash. This does not work if the library contains two identical functions.
+Functions that are not exported are shown as `-` by `xpatch list`. To patch one of them, choose a name yourself and use it both in the `PATCH` line and in your code. The function is found by its hash, which you can also give to `xpatch new-patch` together with `--name`. This does not work if the library contains two identical functions.
 
 ## Rust patches
 

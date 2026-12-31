@@ -1,9 +1,9 @@
 use crate::decode::decode_function;
-use crate::libraries::Libraries;
+use crate::libraries::{Libraries, file_name};
 use crate::method_types::{TypeSources, find_messages};
 use crate::unsupported;
 use abi::DecodedFn;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use arm64::INSN_BYTES;
 use macho::{Image, Send, SendVariant};
 use patch::{Compiler, Messages, Names, PatchSpec, ResolvedAbis, Variant};
@@ -43,7 +43,7 @@ pub fn prepare(
     change_image(&mut image)?;
     unsupported::check(&image, trap_unsupported)?;
     let lib_name = file_name(lib_path)?;
-    let patches = patch::load_patches(compiler, &lib_name)?;
+    let patches = patch::patches_of(compiler, &lib_name)?;
     let is_untyped = |name: &String| image.is_swift_function(name) && !patches.contains_key(name);
     let (mut untyped_exports, places) = match_patches(&image, &fps, &patches)?
         .into_iter()
@@ -91,11 +91,6 @@ pub fn prepare(
         abis,
         simple_selectors: messages.simple,
     })
-}
-
-fn file_name(path: &Path) -> Result<String> {
-    let name = path.file_name().and_then(|name| name.to_str());
-    Ok(name.context("invalid library filename")?.to_string())
 }
 
 /// Functions whose declaration has to be known.

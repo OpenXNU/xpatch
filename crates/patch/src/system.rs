@@ -59,8 +59,8 @@ const CHANGED_SUFFIX: &str = "$INODE64";
 const FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_DENORMS_ENV";
 const NATIVE_FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_SSE_DENORMS_ENV";
 /// See `lazy.c`.
-const LAZY_LOAD: &str = "_dyld_lazy_load";
-const OWN_LAZY_LOAD: &str = "__xpatch_lazy_load";
+const DYLD_LAZY_LOAD: &str = "_dyld_lazy_load";
+pub const LAZY_LOAD: &str = "__xpatch_lazy_load";
 const OWN_PREFIX: &str = "__xpatch_";
 const FENV_H: &str = include_str!("../api/system/fenv.h");
 
@@ -104,8 +104,8 @@ pub fn x86_64_name(name: &str) -> Option<String> {
     } else if name == FLUSH_ENVIRONMENT {
         return Some(NATIVE_FLUSH_ENVIRONMENT.to_string());
     }
-    if name == LAZY_LOAD {
-        return Some(OWN_LAZY_LOAD.to_string());
+    if name == DYLD_LAZY_LOAD {
+        return Some(LAZY_LOAD.to_string());
     }
     let own = format!("{OWN_PREFIX}{name}");
     is_fenv(&own).then_some(own)
@@ -162,6 +162,12 @@ pub fn add_system_declarations(
     let path = compiler.tmp.join("system.h");
     write(&path, &text)?;
     Ok(Some(path))
+}
+
+/// The declaration of a function of macOS.
+#[must_use]
+pub fn system_declaration(name: &str) -> Option<String> {
+    System::read().functions.get(name).map(|line| (*line).to_string())
 }
 
 struct System {

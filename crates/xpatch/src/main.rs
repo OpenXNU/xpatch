@@ -11,6 +11,7 @@ mod match_patch;
 mod method_types;
 mod native_users;
 mod objc_sections;
+mod patches;
 mod split;
 mod toolchain;
 mod unsupported;
@@ -39,6 +40,25 @@ struct Cli {
 enum Command {
     /// List functions and fingerprints in an arm64 dylib
     List { library: PathBuf },
+    /// Create a patch for a function
+    NewPatch {
+        library: PathBuf,
+        /// The name, hash or address of the function
+        function: String,
+        /// A name for a function that does not have one
+        #[arg(long)]
+        name: Option<String>,
+        patch_dir: PathBuf,
+    },
+    /// Find patches whose functions are different in a new version of the libraries
+    CheckPatches {
+        /// Add the new hashes, after you have reviewed the patches
+        #[arg(long)]
+        accept: bool,
+        patch_dir: PathBuf,
+        /// Libraries that are not in the shared cache
+        libraries: Vec<PathBuf>,
+    },
     /// Count the unsupported instructions in arm64 dylibs
     Scan {
         #[arg(required = true)]
@@ -107,6 +127,12 @@ fn run(cli: Cli) -> Result<()> {
     let files = Libraries::open(cli.cache.as_deref())?;
     match cli.cmd {
         Command::List { library } => build::cmd_list(&files, &library),
+        Command::NewPatch { library, function, name, patch_dir } => {
+            patches::cmd_new(&files, &library, &function, name.as_deref(), &patch_dir)
+        }
+        Command::CheckPatches { accept, patch_dir, libraries } => {
+            patches::cmd_check(&files, &patch_dir, &libraries, accept)
+        }
         Command::Scan { libraries } => unsupported::cmd_scan(&files, &libraries),
         Command::CheckNative { native, libraries } => {
             native_users::cmd_check_native(&files, &libraries, &native)

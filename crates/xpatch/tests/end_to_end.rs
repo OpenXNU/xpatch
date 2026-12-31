@@ -207,7 +207,7 @@ fn patch_info_comes_from_the_compiler() {
     let compiler = patch::Compiler::new(&work, &dir).unwrap();
     let load = |source: &str| {
         fs::write(dir.join("f.c"), format!("#include \"xpatch.h\"\n{source}\n")).unwrap();
-        patch::load_patches(&compiler, "lib.dylib")
+        patch::patches_of(&compiler, "lib.dylib")
     };
 
     let patches = load(

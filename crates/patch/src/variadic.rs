@@ -62,7 +62,8 @@ pub(crate) fn va_list_names(name: &str) -> [String; 3] {
 }
 
 pub(crate) fn read_optional_args(name: &str, declaration: &Declaration) -> Option<OptionalArgs> {
-    if INTEGER_ARGS.contains(&name) {
+    // The part after `$` selects a variant.
+    if name.split('$').next().is_some_and(|base| INTEGER_ARGS.contains(&base)) {
         return Some(OptionalArgs::Integers);
     }
     read_attributes(&declaration.attributes).or_else(|| guess_from_name(name, declaration))

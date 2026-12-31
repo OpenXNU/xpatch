@@ -9,6 +9,11 @@ pub struct Libraries {
     cache: Option<Cache>,
 }
 
+pub fn file_name(path: &Path) -> Result<String> {
+    let name = path.file_name().and_then(|name| name.to_str());
+    Ok(name.context("invalid library filename")?.to_string())
+}
+
 impl Libraries {
     pub fn open(cache: Option<&Path>) -> Result<Self> {
         let cache =
@@ -39,6 +44,12 @@ impl Libraries {
             hashes.insert(start, macho::fingerprint_words(&words));
         }
         Ok((image, hashes))
+    }
+
+    /// The path of the library with this file name in the shared cache.
+    pub fn find(&self, name: &str) -> Option<PathBuf> {
+        let mut paths = self.cache.as_ref()?.names().map(PathBuf::from);
+        paths.find(|path| path.file_name().is_some_and(|other| other == name))
     }
 
     /// The path that other libraries on the disk are relative to.
