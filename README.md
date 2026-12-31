@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/logo-dark.svg">
+  <img src=".github/logo-light.svg" alt="OpenXNU" width="320">
+</picture>
+
 # xpatch
 
 xpatch is a tool to statically recompile arm64 macOS programs and libraries for x86_64. It also lets you replace functions with your own versions, written in C or Rust. It can be used to run a program or library on Intel Macs when only an arm64 version of it exists.
