@@ -12,6 +12,7 @@ use macho::Image;
 use patch::{Compiler, GlueRequest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{self, BufWriter, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -104,11 +105,19 @@ pub fn cmd_list(libraries: &Libraries, library: &Path) -> Result<()> {
     let (image, hashes) = libraries.load_with_hashes(library)?;
     let names: BTreeMap<u64, &str> =
         image.exports.iter().map(|(name, &addr)| (addr, name.as_str())).collect();
-    for start in &image.functions {
-        let name = names.get(start).unwrap_or(&"-");
-        println!("{start:#x} {:016x} {name}", hashes[start]);
-    }
-    Ok(())
+    let mut out = BufWriter::new(io::stdout().lock());
+    let mut print = || {
+        for start in &image.functions {
+            let name = names.get(start).unwrap_or(&"-");
+            writeln!(out, "{start:#x} {:016x} {name}", hashes[start])?;
+        }
+        out.flush()
+    };
+    // Programs like `head` do not read everything.
+    print().or_else(|error| match error.kind() {
+        ErrorKind::BrokenPipe => Ok(()),
+        _ => Err(error.into()),
+    })
 }
 
 pub fn cmd_ir(
