@@ -14,6 +14,7 @@ pub mod logic;
 pub mod mul_div;
 pub mod simd;
 pub mod system;
+pub mod tagging;
 
 use arm64::DecodeError;
 use ir::{IrBuilder, Label, LiftEnv, LiftError, Resolver, Val};
@@ -35,6 +36,7 @@ pub enum Insn {
     Atomic(atomic::AtomicOp),
     System(system::SysOp),
     Cssc(cssc::Cssc),
+    Tagging(tagging::Tagging),
 }
 
 /// Whether the instruction reads or changes the rounding mode or the exception flags.
@@ -75,6 +77,9 @@ pub fn decode_function(words: &[(u64, u32)]) -> Vec<Result<Insn, DecodeError>> {
 }
 
 pub fn decode(addr: u64, word: u32) -> Result<Insn, DecodeError> {
+    if let Some(i) = tagging::decode::decode(word) {
+        return Ok(Insn::Tagging(i));
+    }
     if let Some(i) = system::decode::decode(addr, word)? {
         return Ok(Insn::System(i));
     }
@@ -123,6 +128,7 @@ pub fn lift(insn: Insn, env: &mut LiftEnv, res: &mut dyn Resolver) -> Result<(),
         Insn::Simd(i) => simd::lift::lift(i, env),
         Insn::Atomic(i) => atomic::lift::lift(i, env),
         Insn::System(i) => system::lift::lift(i, env),
+        Insn::Tagging(i) => tagging::lift::lift(i, env),
         Insn::Cssc(i) => {
             cssc::lift::lift(i, env);
             Ok(())
@@ -201,6 +207,7 @@ pub fn all_cases() -> Vec<&'static TestCase> {
         simd::cases_sat_crypto::CASES,
         atomic::cases::CASES,
         system::cases::CASES,
+        tagging::cases::CASES,
     ];
     groups.iter().flat_map(|g| g.iter()).collect()
 }

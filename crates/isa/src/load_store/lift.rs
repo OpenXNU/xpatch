@@ -4,8 +4,8 @@ use arm64::{AddrMode, Reg, RegSet, SpReg, VecReg, Width};
 use ir::ops::{BinOp, Cast};
 use ir::{BaseAccess, ByteRange, IrType, LiftEnv, LiftError, MemAccess, Resolver, Val};
 
-struct Address {
-    addr: Val,
+pub(crate) struct Address {
+    pub addr: Val,
     new_base: Option<Val>,
     access: MemAccess,
 }
@@ -82,7 +82,7 @@ fn write_back_load(env: &mut LiftEnv, load: bool, rn: SpReg, at: &Address) {
     }
 }
 
-fn write_back(env: &mut LiftEnv, rn: SpReg, at: &Address) {
+pub(crate) fn write_back(env: &mut LiftEnv, rn: SpReg, at: &Address) {
     if let Some(base) = at.new_base {
         env.write_sp_or_gp(rn, Width::X64, base);
     }
@@ -206,7 +206,7 @@ fn pair_address(env: &mut LiftEnv, rn: SpReg, mode: OffsetMode, bytes: u32) -> A
     address(env, rn, mode, 2 * bytes)
 }
 
-fn address(env: &mut LiftEnv, rn: SpReg, mode: OffsetMode, bytes: u32) -> Address {
+pub(crate) fn address(env: &mut LiftEnv, rn: SpReg, mode: OffsetMode, bytes: u32) -> Address {
     let (OffsetMode::Offset(off) | OffsetMode::PreIndex(off) | OffsetMode::PostIndex(off)) = mode;
     let writes_back = !matches!(mode, OffsetMode::Offset(_));
     let after = matches!(mode, OffsetMode::PostIndex(_));

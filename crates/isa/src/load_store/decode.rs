@@ -12,6 +12,9 @@ const INDEXED: Encoding = Encoding::new(".. 111 . 00 .. 0 .......... 1 .........
 const LDR_PAC: Encoding = Encoding::new("11111000 .. 1 .......... 1 ..........");
 const REG_OFFSET: Encoding = Encoding::new(".. 111 . 00 .. 1 ......... 10 ..........");
 
+/// The memory that shares one tag.
+const TAGGED_BYTES: u32 = 16;
+
 pub fn decode(addr: u64, word: u32) -> Result<Option<LoadStore>, DecodeError> {
     if let Some(vs) = super::vec_struct::decode(word) {
         return Ok(Some(LoadStore::VecStruct(vs)));
@@ -120,9 +123,11 @@ fn decode_pair(addr: u64, word: u32) -> Result<Option<LoadStore>, DecodeError> {
     let (width, signed) = match (opc, load, kind) {
         (0, _, _) => (Width::W32, false),
         (1, true, 1..=3) => (Width::W32, true),
-        (2, _, _) => (Width::X64, false),
+        (2, _, _) | (1, false, 1..=3) => (Width::X64, false),
         _ => return Err(DecodeError::new(addr, word, "unsupported pair load/store opc")),
     };
+    // `stgp`, whose offset counts pairs.
+    let stores_tag = opc == 1 && !load;
     Ok(Some(LoadStore::Pair {
         load,
         width,
@@ -130,7 +135,7 @@ fn decode_pair(addr: u64, word: u32) -> Result<Option<LoadStore>, DecodeError> {
         rt: Reg::from_bits(word),
         rt2: Reg::from_bits(word >> RA),
         rn,
-        mode: mode(width.bytes()),
+        mode: mode(if stores_tag { TAGGED_BYTES } else { width.bytes() }),
     }))
 }
 

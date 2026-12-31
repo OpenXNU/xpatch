@@ -98,7 +98,7 @@ fn disassemble_batch(words: &[u32]) -> HashMap<u32, String> {
             "--disassemble",
             "--triple=aarch64-apple-macos13",
             "-mcpu=apple-m1",
-            "-mattr=+bf16,+i8mm,+cssc",
+            "-mattr=+bf16,+i8mm,+cssc,+mte",
             "--show-encoding",
         ])
         .stdin(Stdio::piped())

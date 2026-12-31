@@ -21,7 +21,7 @@ pub const EXCLUDED_GROUPS: &[&str] = &[
     "Privileged / system / exception / unprivileged instructions",
     "SVE / SVE2 scalable vector extensions",
     "SME and Apple private matrix (AMX) extensions",
-    "Memory Tagging (MTE), Guarded Control Stack (GCS), RCW, and MOPS",
+    "Guarded Control Stack (GCS), RCW, and MOPS",
 ];
 
 const FORMS_TSV: &str = include_str!("../data/a64_forms.tsv");

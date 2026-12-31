@@ -4,6 +4,8 @@ use arm64::{DecodeError, Encoding, Reg};
 
 const USER_MRS_MSR: Encoding = Encoding::new("1101010100 . 11011 ................");
 const MSR_DIT_IMM: Encoding = Encoding::new("11010101000000110100 .... 01011111");
+/// Also sets the tags of the memory, see `tagging`.
+const DC_GZVA: Encoding = Encoding::new("110101010000101101110100100 .....");
 const DC_ZVA: Encoding = Encoding::new("110101010000101101110100001 .....");
 
 /// `svc #0x80`, the only one that macOS uses.
@@ -34,7 +36,7 @@ pub fn decode(addr: u64, word: u32) -> Result<Option<SysOp>, DecodeError> {
     if word == SVC_DARWIN {
         return Ok(Some(SysOp::Svc));
     }
-    if DC_ZVA.matches(word) {
+    if DC_ZVA.matches(word) || DC_GZVA.matches(word) {
         return Ok(Some(SysOp::DcZva { rt: Reg::from_bits(word) }));
     }
     if MSR_DIT_IMM.matches(word) {
