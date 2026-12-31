@@ -73,7 +73,12 @@ pub fn emit_direct_fn(
         env.ir.unwind_to = unwind_label(f, addr);
         if let Some(pointer) = f.symbol_addresses.get(&addr) {
             let value = ctx.addresses.pointer(pointer.target)?;
-            env.ir.store_slot_expr(pointer.rd, format_args!("ptrtoint (ptr {value} to i64)"));
+            if pointer.is_loaded {
+                let value = env.ir.load(IrType::I64, value);
+                env.ir.store_slot(pointer.rd, value);
+            } else {
+                env.ir.store_slot_expr(pointer.rd, format_args!("ptrtoint (ptr {value} to i64)"));
+            }
         } else if let Some(&var) = f.thread_vars.get(&addr) {
             let var = ctx.addresses.thread_var(var);
             let ptr =

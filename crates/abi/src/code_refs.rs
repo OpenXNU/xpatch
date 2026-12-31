@@ -149,14 +149,19 @@ impl CodeRefs<'_> {
         {
             return None;
         }
-        let (rd, Known::Address(target)) = evaluate(self.image, insn, state)? else {
-            return None;
+        let target = match evaluate(self.image, insn, state)? {
+            (_, Known::Address(target)) => target,
+            (rd, Known::Selector(target)) => {
+                return Some(SymbolAddress { rd, target, is_loaded: true });
+            }
+            _ => return None,
         };
+        let rd = evaluate(self.image, insn, state)?.0;
         let known = self.image.is_function(target)
             || self.image.stubs.contains_key(&target)
             || self.image.shared_types.contains_key(&target)
             || target == self.image.start;
-        known.then_some(SymbolAddress { rd, target })
+        known.then_some(SymbolAddress { rd, target, is_loaded: false })
     }
 
     fn sent_message(&self, insn: Insn, state: &State) -> Option<Message> {
@@ -272,6 +277,17 @@ fn address(state: &State, reg: impl Into<RegSet>) -> Option<u64> {
 }
 
 fn evaluate(image: &Image, insn: Insn, state: &State) -> Option<(Reg, Known)> {
+    let (rd, value) = compute(image, insn, state)?;
+    let slot = match value {
+        Known::Address(addr) if matches!(insn, Insn::AddSub(_)) => {
+            image.objc.direct_selectors.get(&addr)
+        }
+        _ => None,
+    };
+    Some((rd, slot.map_or(value, |&slot| Known::Selector(slot))))
+}
+
+fn compute(image: &Image, insn: Insn, state: &State) -> Option<(Reg, Known)> {
     match insn {
         Insn::AddSub(AddSub::PcRel { rd, target, .. }) => Some((rd, Known::Address(target))),
         Insn::AddSub(AddSub::Imm { width: Width::X64, sub, set_flags: false, rd, rn, imm })

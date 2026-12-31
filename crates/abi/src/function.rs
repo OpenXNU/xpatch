@@ -52,6 +52,8 @@ pub struct Message {
 pub struct SymbolAddress {
     pub rd: Reg,
     pub target: u64,
+    /// The register gets the pointer that is stored at `target`.
+    pub is_loaded: bool,
 }
 
 impl DecodedFn {

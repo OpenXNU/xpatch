@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 use core::ops::Range;
 use ir::{IrBuilder, LiftError};
 use macho::{Fixup, Image, Reference, Segment, SharedType, TYPE_NAME_NOT_UNIQUE, ThreadVar};
-use patch::{ENTRY_TABLE, TEXT_SYMBOL};
+use patch::{ENTRY_TABLE, TEXT_SYMBOL, lazy_flag_symbol, lazy_pointers_symbol};
 use std::collections::{BTreeMap, BTreeSet};
 
 const POINTER_BYTES: usize = 8;
@@ -80,6 +80,11 @@ pub fn emit_data(
     emit_type_infos(ir, addresses, image.exceptions.values())?;
     let text = addresses.data(image.text_addr)?;
     ir.raw_line(&format!("@{TEXT_SYMBOL} = hidden alias i8, ptr {text}"));
+    for (i, library) in image.lazy_libraries.iter().enumerate() {
+        let (flag, pointers) = (addresses.data(library.flag)?, addresses.data(library.pointers)?);
+        ir.raw_line(&format!("@{} = hidden alias i8, ptr {flag}", lazy_flag_symbol(i)));
+        ir.raw_line(&format!("@{} = hidden alias i8, ptr {pointers}", lazy_pointers_symbol(i)));
+    }
     ir.raw_line(&format!("@{ENTRY_TABLE} = external hidden constant [0 x i8]\n"));
     Ok(())
 }

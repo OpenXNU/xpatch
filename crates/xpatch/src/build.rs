@@ -1,4 +1,5 @@
 use crate::libcxx::Libcxx;
+use crate::libraries::Libraries;
 use crate::linker::Output;
 use crate::match_patch::{self, Prepared};
 use crate::method_types::TypeSources;
@@ -51,13 +52,15 @@ struct Translated {
 
 fn translate(
     compiler: &Compiler,
+    libraries: &Libraries,
     library: &Path,
     types: &TypeSources,
     cpu_attributes: &str,
     trap_unsupported: bool,
     change_image: impl FnOnce(&mut Image) -> Result<()>,
 ) -> Result<Translated> {
-    let mut prep = match_patch::prepare(compiler, library, types, trap_unsupported, change_image)?;
+    let mut prep =
+        match_patch::prepare(compiler, libraries, library, types, trap_unsupported, change_image)?;
     let callable = lift::Callable {
         exports: &prep.places,
         unexported: &prep.unexported,
@@ -90,14 +93,15 @@ fn translate(
         typed_sends: lifted.typed_sends,
         has_send_variants: !prep.image.objc.send_variants.is_empty(),
         has_swift: prep.image.has_swift(),
+        lazy_libraries: &prep.image.lazy_libraries,
         uses_fenv: prep.image.imports().iter().any(|name| patch::is_fenv(name)),
     });
     let entries = patch::emit_entries_c(&lifted.entries);
     Ok(Translated { prep, lifted, glue, entries })
 }
 
-pub fn cmd_list(library: &Path) -> Result<()> {
-    let (image, hashes) = match_patch::load_and_fingerprint(library)?;
+pub fn cmd_list(libraries: &Libraries, library: &Path) -> Result<()> {
+    let (image, hashes) = libraries.load_with_hashes(library)?;
     let names: BTreeMap<u64, &str> =
         image.exports.iter().map(|(name, &addr)| (addr, name.as_str())).collect();
     for start in &image.functions {
@@ -108,6 +112,7 @@ pub fn cmd_list(library: &Path) -> Result<()> {
 }
 
 pub fn cmd_ir(
+    libraries: &Libraries,
     library: &Path,
     patch_dir: &Path,
     out: &Path,
@@ -117,7 +122,7 @@ pub fn cmd_ir(
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, None)?;
-    let translated = translate(&compiler, library, types, &cpu, false, |_| Ok(()))?;
+    let translated = translate(&compiler, libraries, library, types, &cpu, false, |_| Ok(()))?;
     write(out, &translated.lifted.ir)?;
     if let Some(path) = glue_out {
         write(path, &(include_generated(&translated.glue, tmp.path())? + &translated.entries))?;
@@ -187,14 +192,25 @@ fn compile(
     Ok(objects)
 }
 
-pub fn cmd_build(library: &Path, patch_dir: &Path, out: &Path, opts: &BuildOpts) -> Result<()> {
+pub fn cmd_build(
+    libraries: &Libraries,
+    library: &Path,
+    patch_dir: &Path,
+    out: &Path,
+    opts: &BuildOpts,
+) -> Result<()> {
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, opts.cpu.as_deref())?;
-    let Translated { prep, lifted, glue, entries } =
-        translate(&compiler, library, &opts.types, &cpu, opts.trap_unsupported, |image| {
-            opts.libcxx.as_ref().map_or(Ok(()), |libcxx| libcxx.use_in(image, out))
-        })?;
+    let Translated { prep, lifted, glue, entries } = translate(
+        &compiler,
+        libraries,
+        library,
+        &opts.types,
+        &cpu,
+        opts.trap_unsupported,
+        |image| opts.libcxx.as_ref().map_or(Ok(()), |libcxx| libcxx.use_in(image, out)),
+    )?;
     warn_undeclared(&prep, &lifted.undeclared, opts);
     warn_guessed(&prep.guessed_imports);
     warn_unknown_args(&prep.image, &lifted.unknown_args);

@@ -1,4 +1,5 @@
-use crate::parse::{MachoError, parse_commands};
+use crate::commands::{parse_commands, segment_content};
+use crate::parse::MachoError;
 use crate::swift;
 use object::LittleEndian;
 use object::macho::{CPU_TYPE_X86_64, FatArch32, FatArch64, MachHeader64, N_EXT};
@@ -21,7 +22,7 @@ impl NativeFile {
         if header.cputype(LittleEndian) != CPU_TYPE_X86_64 {
             return Err(MachoError::invalid("no x86_64 code"));
         }
-        let commands = parse_commands(header, data)?;
+        let commands = parse_commands(header, data, |segment| segment_content(data, segment))?;
         let mut imports = BTreeSet::new();
         let mut exports = BTreeMap::new();
         if let Some(symtab) = commands.symtab {

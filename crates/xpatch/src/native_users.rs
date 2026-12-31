@@ -1,3 +1,4 @@
+use crate::libraries::Libraries;
 use anyhow::{Context, Result, bail};
 use macho::{Image, NativeFile};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,10 +13,14 @@ struct Library<'a> {
 }
 
 /// Finds native files that can exchange such enums with the translated libraries.
-pub fn cmd_check_native(libraries: &[PathBuf], native: &[PathBuf]) -> Result<()> {
+pub fn cmd_check_native(
+    files: &Libraries,
+    libraries: &[PathBuf],
+    native: &[PathBuf],
+) -> Result<()> {
     let mut translated = Vec::new();
     for path in libraries {
-        let (image, _) = crate::match_patch::load_and_fingerprint(path)?;
+        let (image, _) = files.load_with_hashes(path)?;
         let enums = image.swift.fixed_enums.iter().cloned().collect();
         translated.push(Library { path, image, enums });
     }

@@ -33,7 +33,7 @@ pub use cpu::{
 pub use error::PatchError;
 pub use glue::{Export, GlueRequest, emit_glue_c};
 pub use messages::{Messages, Variant, send_name};
-pub use runtime::{Entry, emit_entries_c};
+pub use runtime::{Entry, emit_entries_c, lazy_flag_symbol, lazy_pointers_symbol};
 pub use spec::{PatchKind, PatchSpec, function_name, load_patches};
 pub use system::{
     add_system_declarations, data_directory, has_fetched_declarations, is_fenv, store_declarations,

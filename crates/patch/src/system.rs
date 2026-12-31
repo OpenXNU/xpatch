@@ -58,6 +58,9 @@ const CHANGED_NAMES: [&str; 25] = [
 const CHANGED_SUFFIX: &str = "$INODE64";
 const FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_DENORMS_ENV";
 const NATIVE_FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_SSE_DENORMS_ENV";
+/// See `lazy.c`.
+const LAZY_LOAD: &str = "_dyld_lazy_load";
+const OWN_LAZY_LOAD: &str = "__xpatch_lazy_load";
 const OWN_PREFIX: &str = "__xpatch_";
 const FENV_H: &str = include_str!("../api/system/fenv.h");
 
@@ -100,6 +103,9 @@ pub fn x86_64_name(name: &str) -> Option<String> {
         return Some(format!("{name}{CHANGED_SUFFIX}"));
     } else if name == FLUSH_ENVIRONMENT {
         return Some(NATIVE_FLUSH_ENVIRONMENT.to_string());
+    }
+    if name == LAZY_LOAD {
+        return Some(OWN_LAZY_LOAD.to_string());
     }
     let own = format!("{OWN_PREFIX}{name}");
     is_fenv(&own).then_some(own)

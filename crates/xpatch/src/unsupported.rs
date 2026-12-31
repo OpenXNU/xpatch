@@ -1,3 +1,5 @@
+use crate::decode::decode;
+use crate::libraries::Libraries;
 use anyhow::{Result, bail};
 use arm64::DecodeError;
 use macho::Image;
@@ -24,8 +26,7 @@ fn warn_about_enums(names: &[String]) {
 fn find(image: &Image) -> Result<Vec<DecodeError>> {
     let mut errors = Vec::new();
     for &start in &image.functions {
-        let words = image.function_words(start)?;
-        errors.extend(isa::decode_function(&words).into_iter().filter_map(Result::err));
+        errors.extend(decode(image, start)?.into_iter().filter_map(|(_, insn)| insn.err()));
     }
     Ok(errors)
 }
@@ -46,11 +47,11 @@ fn report(errors: &[DecodeError], allowed: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn cmd_scan(libraries: &[impl AsRef<Path>]) -> Result<()> {
+pub fn cmd_scan(libraries: &Libraries, paths: &[impl AsRef<Path>]) -> Result<()> {
     let mut counts: BTreeMap<(&str, u32), usize> = BTreeMap::new();
     let mut total = 0;
-    for library in libraries {
-        let (image, _) = crate::match_patch::load_and_fingerprint(library.as_ref())?;
+    for path in paths {
+        let image = libraries.load(path.as_ref())?;
         for &start in &image.functions {
             total += image.function_words(start)?.len();
         }

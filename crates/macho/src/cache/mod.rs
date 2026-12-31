@@ -1,0 +1,65 @@
+//! Reads libraries of macOS, which are only in the shared cache of dyld.
+//!
+//! The linker of the cache removes the pointer tables and stubs of a library, and uses common ones
+//! for all libraries. `borrow` puts the used parts of them back.
+mod borrow;
+mod code;
+mod exports;
+mod file;
+mod objc;
+
+pub use file::Cache;
+
+use crate::Image;
+use crate::commands::parse_commands;
+use crate::exceptions::Tables;
+use crate::parse::{Contents, MachoError};
+use crate::symbols;
+use object::LittleEndian as LE;
+use object::macho::MachHeader64;
+use object::read::macho::MachHeader as _;
+
+impl Image {
+    pub fn from_cache(cache: &Cache, name: &str) -> Result<Self, MachoError> {
+        let bytes = cache.header(name)?;
+        let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
+        let mut commands = parse_commands(header, bytes.as_slice(), |segment| {
+            cache.read(segment.vmaddr.get(LE), segment.filesize.get(LE).min(segment.vmsize.get(LE)))
+        })?;
+        let linkedit = commands.linkedit;
+        let data = cache.part(linkedit)?;
+        let mut functions = commands.functions(data)?;
+        let exports = commands.regular_exports(data)?;
+        let local_names = symbols::local_functions(data, commands.symtab)?;
+        let imports = cache.imports(commands.symtab, linkedit, &commands.linkage.libraries)?;
+
+        let mut outside = cache.outside(&commands, &imports)?;
+        let objc = cache.restore_objc(&commands)?;
+        objc.write(&mut commands);
+        outside.addresses.extend(&objc.strings);
+        let stubs = outside.stubs(&imports, &exports)?;
+        let exceptions = Tables::new(&commands.segments, commands.text_base, |slot| {
+            cache.find_target(&commands.segments, &imports, slot)
+        });
+        let exceptions = exceptions.read(&commands.sections, &exports)?;
+        let lazy_libraries = commands.lazy_libraries(data)?;
+        let borrowed =
+            cache.borrow(&mut commands, &imports, &outside, &lazy_libraries, &objc.pointers)?;
+        functions.extend(borrowed.message_stubs);
+        functions.sort_unstable();
+        Contents {
+            commands,
+            functions,
+            exports,
+            stubs,
+            fixups: borrowed.fixups,
+            optional_imports: imports.optional,
+            local_names,
+            exceptions,
+            lazy_libraries,
+            direct_selectors: objc.selectors,
+            method_offsets: objc.offsets,
+        }
+        .into_image()
+    }
+}

@@ -45,24 +45,24 @@ pub enum TypeInfo {
     Imported(String),
 }
 
-pub(crate) struct Tables<'a> {
+/// `find` returns what a pointer leads to.
+pub(crate) struct Tables<'a, F> {
     segments: &'a [Segment],
-    fixups: BTreeMap<u64, &'a Fixup>,
     text_base: u64,
+    find: F,
 }
 
-impl<'a> Tables<'a> {
-    pub fn new(segments: &'a [Segment], fixups: &'a [Fixup], text_base: u64) -> Self {
-        let fixups = fixups
-            .iter()
-            .map(|fixup| match fixup {
-                Fixup::Rebase { vmaddr, .. } | Fixup::Bind { vmaddr, .. } => (*vmaddr, fixup),
-            })
-            .collect();
-        Self { segments, fixups, text_base }
+impl<'a, F: Fn(u64) -> Option<Fixup>> Tables<'a, F> {
+    pub fn new(segments: &'a [Segment], text_base: u64, find: F) -> Self {
+        Self { segments, text_base, find }
     }
 
-    pub fn read(&self, sections: &[Section]) -> Result<BTreeMap<u64, ExceptionTable>, MachoError> {
+    /// `exports` is needed for the library that has the personality function itself.
+    pub fn read(
+        &self,
+        sections: &[Section],
+        exports: &BTreeMap<String, u64>,
+    ) -> Result<BTreeMap<u64, ExceptionTable>, MachoError> {
         let mut out = BTreeMap::new();
         let Some(section) = sections.iter().find(|s| s.sectname == UNWIND_SECTION) else {
             return Ok(out);
@@ -78,9 +78,16 @@ impl<'a> Tables<'a> {
                     self.dwarf_personality(section.addr + u64::from(offset))?
                 }
             };
-            let TypeInfo::Imported(personality) = self.type_info(slot)? else {
-                return Err(MachoError::invalid("exception personality is not imported"));
+            let personality = match self.type_info(slot)? {
+                TypeInfo::Imported(name) => Some(name),
+                TypeInfo::Local(target) => {
+                    let own = exports.iter().find(|&(_, &addr)| addr == target);
+                    own.map(|(name, _)| name.clone())
+                }
+                TypeInfo::Any => None,
             };
+            let personality = personality
+                .ok_or_else(|| MachoError::invalid("exception personality has no name"))?;
             let start = self.text_base + u64::from(described.function);
             let call_sites = self.call_sites(start, self.text_base + u64::from(described.table))?;
             out.insert(start, ExceptionTable { personality, call_sites });
@@ -217,9 +224,9 @@ impl<'a> Tables<'a> {
     }
 
     fn type_info(&self, slot: u64) -> Result<TypeInfo, MachoError> {
-        match self.fixups.get(&slot) {
-            Some(Fixup::Rebase { target, .. }) => Ok(TypeInfo::Local(*target)),
-            Some(Fixup::Bind { symbol, addend: 0, .. }) => Ok(TypeInfo::Imported(symbol.clone())),
+        match (self.find)(slot) {
+            Some(Fixup::Rebase { target, .. }) => Ok(TypeInfo::Local(target)),
+            Some(Fixup::Bind { symbol, addend: 0, .. }) => Ok(TypeInfo::Imported(symbol)),
             _ => Err(MachoError::invalid("exception table uses a pointer without a target")),
         }
     }

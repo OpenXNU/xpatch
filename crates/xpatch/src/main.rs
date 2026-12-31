@@ -2,8 +2,10 @@
 
 mod build;
 mod bundle;
+mod decode;
 mod jobs;
 mod libcxx;
+mod libraries;
 mod linker;
 mod match_patch;
 mod method_types;
@@ -16,6 +18,7 @@ mod unsupported;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use libcxx::Libcxx;
+use libraries::Libraries;
 use method_types::TypeSources;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
@@ -25,6 +28,9 @@ use toolchain::Lto;
 #[derive(Parser)]
 #[command(name = "xpatch", about = "Translates arm64 programs and libraries for macOS to x86_64")]
 struct Cli {
+    /// Read libraries of macOS from this shared cache, by the names that programs use for them
+    #[arg(long, global = true, value_name = "FILE")]
+    cache: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Command,
 }
@@ -92,17 +98,18 @@ enum Command {
 
 fn main() {
     if let Err(err) = run(Cli::parse()) {
-        eprintln!("error: {err}");
+        eprintln!("error: {err:#}");
         process::exit(1);
     }
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let files = Libraries::open(cli.cache.as_deref())?;
     match cli.cmd {
-        Command::List { library } => build::cmd_list(&library),
-        Command::Scan { libraries } => unsupported::cmd_scan(&libraries),
+        Command::List { library } => build::cmd_list(&files, &library),
+        Command::Scan { libraries } => unsupported::cmd_scan(&files, &libraries),
         Command::CheckNative { native, libraries } => {
-            native_users::cmd_check_native(&libraries, &native)
+            native_users::cmd_check_native(&files, &libraries, &native)
         }
         Command::FetchDeclarations => fetch_declarations(),
         Command::Coverage => {
@@ -110,7 +117,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Ir { types, glue, library, patch_dir, output } => {
-            build::cmd_ir(&library, &patch_dir, &output, &types, glue.as_deref())
+            build::cmd_ir(&files, &library, &patch_dir, &output, &types, glue.as_deref())
         }
         Command::Build {
             cpu,
@@ -146,7 +153,7 @@ fn run(cli: Cli) -> Result<()> {
                 is_bundle,
             };
             let build = if is_bundle { bundle::cmd_build } else { build::cmd_build };
-            build(&library, &patch_dir, &output, &opts)
+            build(&files, &library, &patch_dir, &output, &opts)
         }
     }
 }

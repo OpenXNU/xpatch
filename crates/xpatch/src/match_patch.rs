@@ -1,14 +1,13 @@
+use crate::decode::decode_function;
+use crate::libraries::Libraries;
 use crate::method_types::{TypeSources, find_messages};
 use crate::unsupported;
 use abi::DecodedFn;
 use anyhow::{Context, Result, bail};
 use arm64::INSN_BYTES;
-use isa::Insn;
-use isa::branch::Branch;
 use macho::{Image, Send, SendVariant};
 use patch::{Compiler, Messages, Names, PatchSpec, ResolvedAbis, Variant};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// No library uses these addresses.
@@ -34,12 +33,13 @@ pub struct Prepared {
 
 pub fn prepare(
     compiler: &Compiler,
+    libraries: &Libraries,
     lib_path: &Path,
     types: &TypeSources,
     trap_unsupported: bool,
     change_image: impl FnOnce(&mut Image) -> Result<()>,
 ) -> Result<Prepared> {
-    let (mut image, fps) = load_and_fingerprint(lib_path)?;
+    let (mut image, fps) = libraries.load_with_hashes(lib_path)?;
     change_image(&mut image)?;
     unsupported::check(&image, trap_unsupported)?;
     let lib_name = file_name(lib_path)?;
@@ -53,7 +53,7 @@ pub fn prepare(
     let mut needed = typed_functions(&image, &places);
     let header = patch::find_header(compiler, types.header.as_deref())?;
     let header = add_system_declarations(compiler, header.as_deref(), &image, &places)?;
-    let messages = find_messages(compiler, header, &image, lib_path, &types.types_from)?;
+    let messages = find_messages(compiler, header, &image, libraries, lib_path, &types.types_from)?;
     needed.extend(messages.functions().into_iter().chain(messages.methods.values()).cloned());
     let mut unexported: BTreeMap<u64, String> =
         fps.iter().map(|(&start, &hash)| (start, patch::function_name(hash))).collect();
@@ -174,34 +174,8 @@ fn add_typed_sends(image: &mut Image, messages: &Messages) {
     }
 }
 
-pub fn load(lib_path: &Path) -> Result<Image> {
-    let data = fs::read(lib_path).with_context(|| format!("read {}", lib_path.display()))?;
-    let mut image = Image::parse(&data).with_context(|| format!("parse {}", lib_path.display()))?;
-    image.share_types()?;
-    Ok(image)
-}
-
-pub fn load_and_fingerprint(lib_path: &Path) -> Result<(Image, BTreeMap<u64, u64>)> {
-    let image = load(lib_path)?;
-    let mut fps = BTreeMap::new();
-    for &start in &image.functions {
-        let words = image.function_words(start)?;
-        fps.insert(start, macho::fingerprint_words(&words));
-    }
-    Ok((image, fps))
-}
-
 fn decode_functions(image: &Image) -> Result<BTreeMap<u64, DecodedFn>> {
     image.functions.iter().map(|&start| Ok((start, decode_function(image, start)?))).collect()
-}
-
-pub fn decode_function(image: &Image, start: u64) -> Result<DecodedFn> {
-    let words = image.function_words(start)?;
-    let insns = words.iter().zip(isa::decode_function(&words));
-    let insns = insns
-        .map(|(&(addr, _), insn)| (addr, insn.unwrap_or(Insn::Branch(Branch::Trap))))
-        .collect();
-    Ok(DecodedFn::new(start, insns, image.exceptions.get(&start)))
 }
 
 fn match_patches(

@@ -4,35 +4,45 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const POINTER_BYTES: u64 = 8;
 const RELATIVE_BYTES: u64 = 4;
-const SELECTOR_SECTION: &str = "__objc_selrefs";
-const CLASS_SECTIONS: [&str; 2] = ["__objc_classlist", "__objc_nlclslist"];
-const CATEGORY_SECTIONS: [&str; 3] = ["__objc_catlist", "__objc_nlcatlist", "__objc_catlist2"];
-const PROTOCOL_SECTION: &str = "__objc_protolist";
+pub(crate) const SELECTOR_SECTION: &str = "__objc_selrefs";
+pub(crate) const CLASS_SECTIONS: [&str; 2] = ["__objc_classlist", "__objc_nlclslist"];
+pub(crate) const CATEGORY_SECTIONS: [&str; 3] =
+    ["__objc_catlist", "__objc_nlcatlist", "__objc_catlist2"];
+pub(crate) const PROTOCOL_SECTION: &str = "__objc_protolist";
 
-mod class {
+pub(crate) mod class {
     pub const METACLASS: u64 = 0;
     pub const DATA: u64 = 32;
     /// The lower bits of the pointer to the data are flags.
     pub const DATA_MASK: u64 = !7;
 }
-mod class_data {
+pub(crate) mod class_data {
     pub const METHODS: u64 = 32;
     pub const PROTOCOLS: u64 = 40;
+    pub const PROPERTIES: u64 = 64;
 }
-mod category {
+pub(crate) mod category {
     pub const METHODS: [u64; 2] = [16, 24];
     pub const PROTOCOLS: u64 = 32;
+    /// Protocols and properties.
+    pub const OTHER_LISTS: [u64; 3] = [32, 40, 48];
 }
-mod protocol {
+pub(crate) mod protocol {
     pub const PROTOCOLS: u64 = 16;
     pub const METHODS: [u64; 4] = [24, 32, 40, 48];
 }
-mod method_list {
+pub(crate) mod method_list {
     pub const COUNT: u64 = 4;
     pub const HEADER_BYTES: u64 = 8;
     /// The list has 32-bit offsets instead of pointers.
     pub const RELATIVE: u32 = 1 << 31;
     pub const ENTRY_BYTES_MASK: u32 = 0xfffc;
+    /// The selectors are unique and the list is sorted.
+    pub const PREPARED: u32 = 3;
+    /// In the shared cache, offsets of names start at the first selector instead of the entry.
+    pub const SHARED_SELECTORS: u32 = 1 << 30;
+    /// The same for the types.
+    pub const SHARED_TYPES: u32 = 1 << 29;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,6 +84,8 @@ pub struct ObjC {
     /// Address that stands for a call with this selector, if its types are known. No code is there.
     pub typed_sends: BTreeMap<(Send, String), u64>,
     pub send_variants: Vec<SendVariant>,
+    /// Selectors whose address is in the code. The value is the pointer that has to be used.
+    pub direct_selectors: BTreeMap<u64, u64>,
 }
 
 /// The types that a method can have if other classes use its selector for other types.
@@ -90,6 +102,8 @@ struct Reader<'a> {
     segments: &'a [Segment],
     pointers: BTreeMap<u64, u64>,
     seen: BTreeSet<u64>,
+    /// Targets of offsets that are not next to them.
+    offsets: &'a BTreeMap<u64, u64>,
     out: ObjC,
 }
 
@@ -98,8 +112,10 @@ impl ObjC {
         sections: &[Section],
         segments: &[Segment],
         fixups: &[Fixup],
+        offsets: &BTreeMap<u64, u64>,
     ) -> Result<Self, MachoError> {
         let mut reader = Reader {
+            offsets,
             segments,
             pointers: BTreeMap::new(),
             seen: BTreeSet::new(),
@@ -230,11 +246,13 @@ impl Reader<'_> {
     }
 
     fn relative(&mut self, addr: u64) -> Result<Option<u64>, MachoError> {
-        let offset = i32::from_le_bytes(self.bytes(addr)?);
-        if offset == 0 {
-            return Ok(None);
-        }
-        let target = addr.wrapping_add_signed(offset.into());
+        let target = match self.offsets.get(&addr) {
+            Some(&target) => target,
+            None => match i32::from_le_bytes(self.bytes(addr)?) {
+                0 => return Ok(None),
+                offset => addr.wrapping_add_signed(offset.into()),
+            },
+        };
         self.out.relative_pointers.insert(addr, target);
         Ok(Some(target))
     }

@@ -12,12 +12,13 @@ const SHAPE: u8 = 0xb;
 const RELATIVE_BYTES: u64 = 4;
 const POINTER_BYTES: u64 = 8;
 
-const ENVIRONMENT_ALIGN: u64 = 16;
+const ENVIRONMENT_ALIGN: u64 = 4;
 const LEVELS_BITS: u32 = 12;
 const LEVELS: u32 = (1 << LEVELS_BITS) - 1;
 const COUNT_BYTES: u64 = 2;
 /// Real code has much less.
 const MAX_LEVELS: u64 = 16;
+const MAX_PARAMS: u16 = 255;
 const MAX_REQUIREMENTS: u32 = 255;
 
 /// The length of a mangled name without the zero at its end.
@@ -47,7 +48,7 @@ impl Metadata<'_> {
     }
 
     /// Generic environments are stored between the names. Returns the number of parameters if there
-    /// is one at this address. As a reference in a name, its first word would lead too far away.
+    /// is one at this address. As a reference in a name, its numbers would be larger.
     fn environment_params(&self, start: u64) -> Result<Option<u64>, MachoError> {
         if !start.is_multiple_of(ENVIRONMENT_ALIGN) || self.refs.word(start).is_err() {
             return Ok(None);
@@ -60,7 +61,7 @@ impl Metadata<'_> {
         let mut params = 0;
         for level in 0..levels {
             let count = self.refs.half(start + WORD + level * COUNT_BYTES)?;
-            if count <= params {
+            if count <= params || count > MAX_PARAMS {
                 return Ok(None);
             }
             params = count;

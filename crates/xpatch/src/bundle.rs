@@ -1,4 +1,5 @@
 use crate::build::{self, BuildOpts};
+use crate::libraries::Libraries;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -17,14 +18,20 @@ pub fn library_directory(bundle: &Path, out: &Path) -> PathBuf {
 }
 
 /// Copies an app and translates all programs and libraries in it.
-pub fn cmd_build(bundle: &Path, patch_dir: &Path, out: &Path, opts: &BuildOpts) -> Result<()> {
+pub fn cmd_build(
+    libraries: &Libraries,
+    bundle: &Path,
+    patch_dir: &Path,
+    out: &Path,
+    opts: &BuildOpts,
+) -> Result<()> {
     ensure!(!out.exists(), "{} already exists", out.display());
     let mut code = Vec::new();
     copy(bundle, out, &mut code)?;
     ensure!(!code.is_empty(), "there is no arm64 code in {}", bundle.display());
     let mut failed = 0;
     for (from, to) in &code {
-        if let Err(error) = build::cmd_build(from, patch_dir, to, opts) {
+        if let Err(error) = build::cmd_build(libraries, from, patch_dir, to, opts) {
             failed += 1;
             eprintln!("error: {}: {error:#}", from.display());
         }

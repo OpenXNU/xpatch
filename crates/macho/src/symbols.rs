@@ -2,14 +2,15 @@ use crate::fixups::symbol_name;
 use crate::parse::{MachoError, Section};
 use crate::swift::{self, MANGLED_PREFIX, WITNESS_SUFFIX};
 use object::LittleEndian;
+use object::ReadRef;
 use object::macho::{
     self, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64, SymtabCommand,
 };
-use object::read::macho::{ExportData, Nlist as _};
+use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
 use std::collections::BTreeMap;
 
-pub(crate) fn parse_function_starts(
-    data: &[u8],
+pub(crate) fn parse_function_starts<'a>(
+    data: impl ReadRef<'a>,
     cmd: Option<&LinkeditDataCommand<LittleEndian>>,
     text_base: u64,
     text: (u64, u64),
@@ -29,19 +30,24 @@ pub(crate) fn parse_function_starts(
     Ok(out)
 }
 
-pub(crate) fn parse_exports(
-    data: &[u8],
+pub(crate) fn exports_trie<'a>(
+    data: impl ReadRef<'a>,
     trie: Option<&LinkeditDataCommand<LittleEndian>>,
     info: Option<&DyldInfoCommand<LittleEndian>>,
+) -> Result<Option<ExportsTrieIterator<'a>>, MachoError> {
+    Ok(match (trie, info) {
+        (Some(trie), _) => Some(trie.exports_trie(LittleEndian, data)?),
+        (None, Some(info)) => Some(info.exports_trie(LittleEndian, data)?),
+        (None, None) => None,
+    })
+}
+
+pub(crate) fn regular_exports(
+    symbols: Option<ExportsTrieIterator<'_>>,
     text_base: u64,
 ) -> Result<BTreeMap<String, u64>, MachoError> {
     let mut out = BTreeMap::new();
-    let symbols = match (trie, info) {
-        (Some(trie), _) => trie.exports_trie(LittleEndian, data)?,
-        (None, Some(info)) => info.exports_trie(LittleEndian, data)?,
-        (None, None) => return Ok(out),
-    };
-    for sym in symbols {
+    for sym in symbols.into_iter().flatten() {
         let sym = sym?;
         if sym.flags().kind() != macho::EXPORT_SYMBOL_FLAGS_KIND_REGULAR {
             continue;
@@ -55,8 +61,8 @@ pub(crate) fn parse_exports(
 
 /// The names of closures, and of functions that call the methods of a type for a protocol. They
 /// are not exported.
-pub(crate) fn local_functions(
-    data: &[u8],
+pub(crate) fn local_functions<'a>(
+    data: impl ReadRef<'a>,
     symtab: Option<&SymtabCommand<LittleEndian>>,
 ) -> Result<BTreeMap<u64, String>, MachoError> {
     let mut out = BTreeMap::new();

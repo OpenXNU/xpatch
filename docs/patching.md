@@ -199,6 +199,7 @@ You can pass function pointers to a patch or return them. If the type of the poi
 
 ## Build options
 
+* `--cache <file>`: read libraries of macOS from an arm64e shared cache. The other files of the cache have to be next to it. This also works with `list`, `scan` and `ir`.
 * `--cpu <name>`: use the instructions of a specific CPU, for example `haswell`. By default, xpatch uses the CPU of your machine, and the library may crash on an older one. Use `any` for a library that runs on every CPU that macOS for x86_64 supports.
 * `--header <file>`: read export and import prototypes from a specific C header instead of `signatures.h`.
 * `--types-from <library>`: read the types of [Objective-C methods](#objective-c) from another library. Can be repeated.

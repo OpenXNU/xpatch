@@ -1,5 +1,6 @@
-use crate::match_patch::{decode_function, load};
-use anyhow::{Context, Result};
+use crate::decode::decode_function;
+use crate::libraries::Libraries;
+use anyhow::Result;
 use macho::{Image, Method};
 use patch::{Compiler, Messages};
 use std::collections::BTreeSet;
@@ -24,6 +25,7 @@ pub fn find_messages(
     compiler: &Compiler,
     header: Option<PathBuf>,
     image: &Image,
+    libraries: &Libraries,
     path: &Path,
     types_from: &[PathBuf],
 ) -> Result<Messages> {
@@ -33,7 +35,7 @@ pub fn find_messages(
     }
     let mut others = patch::system_methods();
     let mut optional = BTreeSet::new();
-    for library in read_libraries(image, path, types_from)? {
+    for library in read_libraries(image, libraries, path, types_from)? {
         for method in &library.objc.methods {
             if !used.contains(&method.selector) {
                 continue;
@@ -66,15 +68,20 @@ pub fn find_messages(
 }
 
 /// Reads the given libraries and all others that come with the program.
-fn read_libraries(image: &Image, path: &Path, types_from: &[PathBuf]) -> Result<Vec<Image>> {
-    let path = path.canonicalize().with_context(|| format!("read {}", path.display()))?;
+fn read_libraries(
+    image: &Image,
+    libraries: &Libraries,
+    path: &Path,
+    types_from: &[PathBuf],
+) -> Result<Vec<Image>> {
+    let path = libraries.canonical_path(path)?;
     let mut seen = BTreeSet::from([path.clone()]);
     let mut out = Vec::new();
     let mut next = linked_libraries(image, &path);
     for path in types_from {
-        let path = path.canonicalize().with_context(|| format!("read {}", path.display()))?;
+        let path = libraries.canonical_path(path)?;
         if seen.insert(path.clone()) {
-            let library = load(&path)?;
+            let library = libraries.load(&path)?;
             next.extend(linked_libraries(&library, &path));
             out.push(library);
         }
@@ -83,7 +90,7 @@ fn read_libraries(image: &Image, path: &Path, types_from: &[PathBuf]) -> Result<
         if !seen.insert(path.clone()) {
             continue;
         }
-        match load(&path) {
+        match libraries.load(&path) {
             Ok(library) => {
                 next.extend(linked_libraries(&library, &path));
                 out.push(library);

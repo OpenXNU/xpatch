@@ -13,7 +13,7 @@ use crate::variadic::{
 };
 use arm64::PhysReg;
 use core::fmt::Write as _;
-use macho::Send;
+use macho::{LazyLibrary, Send};
 use std::collections::BTreeSet;
 
 const CPU_STRUCT: &str = "\
@@ -44,6 +44,7 @@ pub struct GlueRequest<'a> {
     pub has_send_variants: bool,
     pub has_swift: bool,
     pub uses_fenv: bool,
+    pub lazy_libraries: &'a [LazyLibrary],
 }
 
 #[must_use]

@@ -48,8 +48,12 @@ fn find_pointers(
     image: &Image,
     decoded: &BTreeMap<u64, DecodedFn>,
 ) -> (BTreeSet<u64>, BTreeSet<u64>) {
-    let in_code: BTreeSet<u64> =
-        decoded.values().flat_map(|f| f.symbol_addresses.values()).map(|p| p.target).collect();
+    let in_code: BTreeSet<u64> = decoded
+        .values()
+        .flat_map(|f| f.symbol_addresses.values())
+        .filter(|p| !p.is_loaded)
+        .map(|p| p.target)
+        .collect();
     let mut pointed: BTreeSet<u64> = pointed_functions(image).collect();
     pointed.extend(in_code.iter().filter(|&&addr| image.is_function(addr)));
     (in_code, pointed)

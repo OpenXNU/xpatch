@@ -436,3 +436,5 @@ long double ldexpl(long double x, int exponent);
 long double frexpl(long double x, int *exponent);
 long double modfl(long double x, long double *whole ARRAY(1));
 long lroundf(float x);
+
+void __xpatch_lazy_load(void *flag, const void *header);

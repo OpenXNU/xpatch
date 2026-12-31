@@ -1,12 +1,14 @@
 use crate::cpu::{ENTRY_BYTES, ENTRY_MARK, ENTRY_TABLE, TEXT_SYMBOL, X86_64_LAYOUT};
 use crate::glue::GlueRequest;
 use core::fmt::Write as _;
+use macho::LazyLibrary;
 
 const SYMBOL_H: &str = include_str!("symbol.h");
 const RUNTIME_C: &str = include_str!("runtime.c");
 const TYPE_ENCODING_C: &str = include_str!("type_encoding.c");
 const SENDS_C: &str = include_str!("sends.c");
 const FENV_C: &str = include_str!("fenv.c");
+const LAZY_C: &str = include_str!("lazy.c");
 const POINTER_TYPES_C: &str = include_str!("pointer_types.c");
 
 #[derive(Debug, Clone)]
@@ -48,6 +50,10 @@ pub(crate) fn emit_runtime(out: &mut String, req: &GlueRequest<'_>) {
     if req.uses_fenv {
         out.push_str(FENV_C);
     }
+    if !req.lazy_libraries.is_empty() {
+        out.push_str(LAZY_C);
+        emit_lazy_libraries(out, req.lazy_libraries);
+    }
     if !req.abis.function_types.is_empty() {
         out.push_str(POINTER_TYPES_C);
     }
@@ -62,6 +68,38 @@ pub(crate) fn emit_runtime(out: &mut String, req: &GlueRequest<'_>) {
     if !req.initializers.is_empty() {
         emit_initializers(out, req.initializers);
     }
+}
+
+fn emit_lazy_libraries(out: &mut String, libraries: &[LazyLibrary]) {
+    let mut table = String::new();
+    for (i, library) in libraries.iter().enumerate() {
+        let names: String = library.names.iter().map(|name| format!("\"{name}\", ")).collect();
+        let _ = writeln!(
+            out,
+            "extern _Atomic uint32_t {};\nextern void *_Atomic {}[];\n\
+             static const char *const xp_lazy_names_{i}[] = {{{names}0}};",
+            lazy_flag_symbol(i),
+            lazy_pointers_symbol(i)
+        );
+        let _ = writeln!(
+            table,
+            "\t{{\"{}\", &{}, {}, xp_lazy_names_{i}}},",
+            library.path,
+            lazy_flag_symbol(i),
+            lazy_pointers_symbol(i)
+        );
+    }
+    let _ = writeln!(out, "const struct xp_lazy_library xp_lazy_libraries[] = {{\n{table}}};");
+}
+
+#[must_use]
+pub fn lazy_flag_symbol(library: usize) -> String {
+    format!("__xpatch_lazy_flag_{library}")
+}
+
+#[must_use]
+pub fn lazy_pointers_symbol(library: usize) -> String {
+    format!("__xpatch_lazy_pointers_{library}")
 }
 
 /// The table is in its own file, because relative pointers to it only work in the same object. The
