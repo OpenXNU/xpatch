@@ -1,0 +1,17 @@
+[package]
+name = "patch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+arm64 = { path = "../arm64" }
+macho = { path = "../macho" }
+object.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,156 @@
+use crate::build::BuildOpts;
+use crate::objc_sections::{self, HEADER_PAD};
+use crate::toolchain::ALIGN_FUNCTIONS;
+use anyhow::{Context, Result};
+use macho::{FileKind, Fixup, Image, LinkKind, LinkedLibrary, ThreadVar};
+use patch::Compiler;
+use patch::compiler::{MACOS_VERSION, find_tool, run};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// These are in libSystem. The code for exclusive accesses and for the counter uses them.
+const RUNTIME_SYMBOLS: [&str; 2] = ["_mach_absolute_time", "__tlv_bootstrap"];
+/// Programs without a bundle have their Info.plist here.
+const INFO_SECTION: (&str, &str) = ("__TEXT", "__info_plist");
+
+/// What the new file is like, apart from its code.
+pub struct Output<'a> {
+    /// The file name of the original.
+    pub name: &'a str,
+    pub image: &'a Image,
+    pub shared_exports: Vec<String>,
+}
+
+pub fn link(
+    compiler: &Compiler,
+    output: &Output<'_>,
+    objects: &[PathBuf],
+    out: &Path,
+    opts: &BuildOpts,
+) -> Result<()> {
+    let image = output.image;
+    run(link_command(compiler, output, opts)?.args(objects).arg("-o").arg(out))?;
+    if has_runtime_sections(image) {
+        let mut file = fs::read(out).context("read linked file")?;
+        objc_sections::restore(&mut file, image)?;
+        let permissions = fs::metadata(out).context("read linked file")?.permissions();
+        // macOS remembers the signature of an existing file.
+        fs::remove_file(out).context("replace linked file")?;
+        fs::write(out, file).context("write linked file")?;
+        fs::set_permissions(out, permissions).context("write linked file")?;
+    }
+    Ok(())
+}
+
+fn has_runtime_sections(image: &Image) -> bool {
+    image.segments.iter().any(|segment| image.runtime_sections(&segment.name).next().is_some())
+}
+
+pub fn link_command(
+    compiler: &Compiler,
+    &Output { name, image, ref shared_exports }: &Output<'_>,
+    opts: &BuildOpts,
+) -> Result<Command> {
+    let exports = compiler.tmp.join("exports");
+    let types = image.shared_types.values().map(|ty| &ty.symbol);
+    let names = image.exports.keys().chain(shared_exports).chain(types);
+    let symbols: String = names.map(|name| format!("_{name}\n")).collect();
+    fs::write(&exports, symbols).context("write export list")?;
+
+    let mut cmd = Command::new(find_tool("ld64.lld")?);
+    cmd.args(["-arch", "x86_64", "-x", "-adhoc_codesign"]).args(ALIGN_FUNCTIONS);
+    match &image.linkage.kind {
+        FileKind::Program { stack_bytes, .. } => {
+            cmd.arg("-execute");
+            if *stack_bytes != 0 {
+                cmd.args(["-stack_size", &format!("{stack_bytes:#x}")]);
+            }
+        }
+        FileKind::Library(own_name) => {
+            let name = if own_name.is_empty() { name } else { own_name };
+            cmd.args(["-dylib", "-install_name", name]);
+        }
+        FileKind::Plugin => _ = cmd.arg("-bundle"),
+    }
+    cmd.args(["-platform_version", "macos", MACOS_VERSION, &sdk_version(image.linkage.sdk)]);
+    for symbol in RUNTIME_SYMBOLS {
+        cmd.args(["-U", symbol]);
+    }
+    cmd.arg(format!("--thinlto-jobs={}", opts.jobs));
+    cmd.arg("-exported_symbols_list").arg(&exports);
+    if let Some(cpu) = &opts.cpu {
+        cmd.args(["-mcpu", cpu]);
+    }
+    if has_runtime_sections(image) {
+        cmd.args(["-headerpad", HEADER_PAD]);
+    }
+    if image.has_imports {
+        cmd.args(["-undefined", "dynamic_lookup"]);
+    }
+    for path in &image.linkage.search_paths {
+        cmd.args(["-rpath", path]);
+    }
+    add_info(&mut cmd, compiler, image)?;
+    for (i, library) in image.linkage.libraries.iter().enumerate() {
+        let stub = compiler.tmp.join(format!("library_{i}.tbd"));
+        fs::write(&stub, library_stub(image, library)).context("write library stub")?;
+        cmd.arg(match library.kind {
+            LinkKind::Required => "-needed_library",
+            LinkKind::Optional => "-weak_library",
+            LinkKind::Exported => "-reexport_library",
+        });
+        cmd.arg(stub);
+    }
+    Ok(cmd)
+}
+
+/// 13.0 is stored as 0x000d0000.
+fn sdk_version(sdk: u32) -> String {
+    match sdk.to_be_bytes() {
+        [_, 0, ..] => MACOS_VERSION.to_string(),
+        [_, major, minor, _] => format!("{major}.{minor}"),
+    }
+}
+
+fn add_info(cmd: &mut Command, compiler: &Compiler, image: &Image) -> Result<()> {
+    let (segment, name) = INFO_SECTION;
+    let section = image.sections.iter().find(|s| s.segname == segment && s.sectname == name);
+    if let Some(section) = section {
+        let path = compiler.tmp.join("Info.plist");
+        let bytes = image.read_vm(section.addr, usize::try_from(section.size)?)?;
+        fs::write(&path, bytes).context("write Info.plist")?;
+        cmd.args(["-sectcreate", segment, name]).arg(path);
+    }
+    Ok(())
+}
+
+/// Tells the linker which symbols come from the library. It looks up all others, which only the
+/// generated code uses, in every library.
+fn library_stub(image: &Image, library: &LinkedLibrary) -> String {
+    let thread_vars = &image.thread_vars.vars;
+    let mut symbols = BTreeSet::new();
+    let mut thread_symbols = BTreeSet::new();
+    for fixup in &image.fixups {
+        if let Fixup::Bind { vmaddr, symbol, library: number, .. } = fixup
+            && image.linkage.library(*number) == Some(library)
+            && !image.exports.contains_key(symbol)
+        {
+            let is_thread_var = matches!(thread_vars.get(vmaddr), Some(ThreadVar::Imported { .. }));
+            let names = if is_thread_var { &mut thread_symbols } else { &mut symbols };
+            names.insert(symbol.as_str());
+        }
+    }
+    let list = |names: &BTreeSet<&str>| {
+        names.iter().map(|name| format!("'_{name}'")).collect::<Vec<_>>().join(", ")
+    };
+    format!(
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\ninstall-name: '{}'\n\
+         exports:\n  - targets: [ x86_64-macos ]\n    symbols: [ {} ]\n    \
+         thread-local-symbols: [ {} ]\n...\n",
+        library.name,
+        list(&symbols),
+        list(&thread_symbols)
+    )
+}

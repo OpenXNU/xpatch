@@ -1,0 +1,123 @@
+use crate::{CaseKind, TestCase};
+
+pub const CASES: &[TestCase] = &[
+    TestCase {
+        name: "str_ldr_x64_uimm",
+        words: &[0xf900_0500, 0xf940_0501],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "strb_post_ldrb_pre",
+        words: &[0x3800_1500, 0x385f_fd01],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "ldrsb_x64",
+        words: &[0x3900_1100, 0x3980_1101],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "stp_ldp_x64",
+        words: &[0xa901_0500, 0xa941_0d02],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "str_ldr_q128",
+        words: &[0x3d80_0500, 0x3dc0_0501],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "str_ldr_regoff_w32",
+        words: &[0x9240_0842, 0xb822_7900, 0xb862_7901],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "stur_ldur_x64_and_q128",
+        words: &[0x9100_8108, 0xf81f_8100, 0xf85f_8101, 0x3c9f_0100, 0x3cdf_0101],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "stp_ldp_q128_and_d64",
+        words: &[0xad00_8500, 0xad40_8d02, 0x6d00_8500, 0x6d40_8d02],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "st1_ld1_16b",
+        words: &[0x4c00_a100, 0x4c40_7100],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "st2_post_ld2_4s",
+        words: &[0x4c9f_8900, 0xd100_8108, 0x4c40_8900],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "ld3_4s_and_ld4_4h",
+        words: &[0x4c40_4900, 0x0c40_0500],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "ld1r_ld2r_ld3r_ld4r",
+        words: &[0x4d40_c900, 0x4d60_c900, 0x4d40_e900, 0x4d60_ed00],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "st1_ld1_ld2_single_lane",
+        words: &[0x0d00_5900, 0x4d40_8100, 0x0d60_9100, 0x0d20_3500],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "stnp_ldnp_x64_and_q128",
+        words: &[0xa800_8500, 0xa840_8d02, 0xac01_0500, 0xac41_0d02],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "ldpsw_off_and_pre",
+        words: &[0x6941_0900, 0x69c0_8d02],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "prfm_and_prfum_nop",
+        words: &[0xf980_0100, 0xf880_0100],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "ldraa_ldrab_off_and_pre",
+        words: &[0xdac1_2be8, 0xf820_2500, 0xf820_3d01, 0xdac1_2fe8, 0xf8ff_f502, 0xf8ff_ed03],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+    TestCase {
+        name: "sttr_ldtr_all_sizes",
+        words: &[
+            0xf800_8900,
+            0xf840_8901,
+            0xb801_0900,
+            0xb881_0902,
+            0x7801_4900,
+            0x7841_4903,
+            0x7881_4904,
+            0x3801_6900,
+            0x3841_6905,
+            0x3881_6906,
+        ],
+        kind: CaseKind::Memory,
+        vary: &[],
+    },
+];

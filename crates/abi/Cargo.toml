@@ -1,0 +1,16 @@
+[package]
+name = "abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+arm64 = { path = "../arm64" }
+ir = { path = "../ir" }
+macho = { path = "../macho" }
+isa = { path = "../isa" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

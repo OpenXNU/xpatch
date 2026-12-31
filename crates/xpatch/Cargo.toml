@@ -1,0 +1,28 @@
+[package]
+name = "xpatch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+abi = { path = "../abi" }
+anyhow.workspace = true
+arm64 = { path = "../arm64" }
+clap.workspace = true
+declarations = { path = "../declarations" }
+ir = { path = "../ir" }
+isa = { path = "../isa" }
+lift = { path = "../lift" }
+macho = { path = "../macho" }
+patch = { path = "../patch" }
+object.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true
+object.workspace = true
+
+[lints]
+workspace = true

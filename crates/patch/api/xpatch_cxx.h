@@ -1,0 +1,145 @@
+#pragma once
+
+/* What clang calls for exceptions, new and delete. Include this in signatures.h for libraries
+ * written in C++. */
+
+#include "xpatch.h"
+#include <stddef.h>
+
+void *__cxa_allocate_exception(size_t size);
+void __cxa_free_exception(void *exception);
+_Noreturn void __cxa_throw(void *exception, void *type, void (*destructor)(void *));
+_Noreturn void __cxa_rethrow(void);
+void *__cxa_begin_catch(void *exception);
+void *__cxa_get_exception_ptr(void *exception);
+void __cxa_end_catch(void);
+_Noreturn void __cxa_call_unexpected(void *exception);
+_Noreturn void __cxa_pure_virtual(void);
+_Noreturn void __cxa_bad_cast(void);
+int __cxa_guard_acquire(void *guard);
+void __cxa_guard_release(void *guard);
+void __cxa_guard_abort(void *guard);
+void _tlv_atexit(void (*function)(void *), void *argument);
+int __cxa_atexit(void (*function)(void *), void *argument, void *library);
+void *__dynamic_cast(const void *object, const void *from, const void *to, ptrdiff_t offset);
+_Noreturn void _Unwind_Resume(void *exception);
+
+_Noreturn void _ZSt9terminatev(void);
+void *_Znwm(size_t size);
+void *_Znam(size_t size);
+void _ZdlPv(void *memory);
+void _ZdaPv(void *memory);
+void _ZdlPvm(void *memory, size_t size);
+void _ZdaPvm(void *memory, size_t size);
+void _ZdaPvRKSt9nothrow_t(void *memory, const void *nothrow);
+void _ZdaPvSt11align_val_t(void *memory, size_t alignment);
+void _ZdaPvSt11align_val_tRKSt9nothrow_t(void *memory, size_t alignment, const void *nothrow);
+void _ZdaPvmSt11align_val_t(void *memory, size_t alignment);
+void _ZdlPvRKSt9nothrow_t(void *memory, const void *nothrow);
+void _ZdlPvSt11align_val_t(void *memory, size_t alignment);
+void _ZdlPvSt11align_val_tRKSt9nothrow_t(void *memory, size_t alignment, const void *nothrow);
+void _ZdlPvmSt11align_val_t(void *memory, size_t alignment);
+void *_ZnamRKSt9nothrow_t(size_t size, const void *nothrow);
+void *_ZnamSt11align_val_t(size_t size, size_t alignment);
+void *_ZnamSt11align_val_tRKSt9nothrow_t(size_t size, size_t alignment, const void *nothrow);
+void *_ZnwmRKSt9nothrow_t(size_t size, const void *nothrow);
+void *_ZnwmSt11align_val_t(size_t size, size_t alignment);
+void *_ZnwmSt11align_val_tRKSt9nothrow_t(size_t size, size_t alignment, const void *nothrow);
+
+void *__cxa_allocate_dependent_exception(void);
+void __cxa_free_dependent_exception(void *exception);
+void *__cxa_init_primary_exception(void *object, void *type, void (*destructor)(void *));
+void *__cxa_current_primary_exception(void);
+void __cxa_increment_exception_refcount(void *object);
+void __cxa_decrement_exception_refcount(void *object);
+void __cxa_rethrow_primary_exception(void *object);
+void *__cxa_current_exception_type(void);
+_Bool __cxa_uncaught_exception(void);
+unsigned __cxa_uncaught_exceptions(void);
+void *__cxa_get_globals(void);
+void *__cxa_get_globals_fast(void);
+_Noreturn void __cxa_bad_typeid(void);
+_Noreturn void __cxa_deleted_virtual(void);
+_Noreturn void __cxa_throw_bad_array_new_length(void);
+char *__cxa_demangle(const char *name, char *out, size_t *size, int *status);
+void *__cxa_vec_new(size_t count, size_t size, size_t padding, void (*constructor)(void *), void (*destructor)(void *));
+void *__cxa_vec_new2(size_t count, size_t size, size_t padding, void (*constructor)(void *), void (*destructor)(void *), void *(*alloc)(size_t), void (*release)(void *));
+void *__cxa_vec_new3(size_t count, size_t size, size_t padding, void (*constructor)(void *), void (*destructor)(void *), void *(*alloc)(size_t), void (*release)(void *, size_t));
+void __cxa_vec_ctor(void *array, size_t count, size_t size, void (*constructor)(void *), void (*destructor)(void *));
+void __cxa_vec_cctor(void *to, void *from, size_t count, size_t size, void (*constructor)(void *, void *), void (*destructor)(void *));
+void __cxa_vec_dtor(void *array, size_t count, size_t size, void (*destructor)(void *));
+void __cxa_vec_cleanup(void *array, size_t count, size_t size, void (*destructor)(void *));
+void __cxa_vec_delete(void *array, size_t size, size_t padding, void (*destructor)(void *));
+void __cxa_vec_delete2(void *array, size_t size, size_t padding, void (*destructor)(void *), void (*release)(void *));
+void __cxa_vec_delete3(void *array, size_t size, size_t padding, void (*destructor)(void *), void (*release)(void *, size_t));
+
+void *_ZSt13get_terminatev(void);
+void *_ZSt13set_terminatePFvvE(void (*handler)(void));
+void *_ZSt15get_new_handlerv(void);
+void *_ZSt15set_new_handlerPFvvE(void (*handler)(void));
+
+/* The classes of exceptions. */
+const char *_ZNKSt10bad_typeid4whatEv(const void *object);
+const char *_ZNKSt11logic_error4whatEv(const void *object);
+const char *_ZNKSt13bad_exception4whatEv(const void *object);
+const char *_ZNKSt13runtime_error4whatEv(const void *object);
+const char *_ZNKSt20bad_array_new_length4whatEv(const void *object);
+const char *_ZNKSt8bad_cast4whatEv(const void *object);
+const char *_ZNKSt9bad_alloc4whatEv(const void *object);
+const char *_ZNKSt9exception4whatEv(const void *object);
+void *_ZNSt10bad_typeidC1Ev(void *object) RETURNS_THIS;
+void *_ZNSt10bad_typeidC2Ev(void *object) RETURNS_THIS;
+void _ZNSt10bad_typeidD0Ev(void *object);
+void *_ZNSt10bad_typeidD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt10bad_typeidD2Ev(void *object) RETURNS_THIS;
+void _ZNSt11logic_errorD0Ev(void *object);
+void *_ZNSt11logic_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt11logic_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt11range_errorD0Ev(void *object);
+void *_ZNSt11range_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt11range_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt12domain_errorD0Ev(void *object);
+void *_ZNSt12domain_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt12domain_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt12length_errorD0Ev(void *object);
+void *_ZNSt12length_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt12length_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt12out_of_rangeD0Ev(void *object);
+void *_ZNSt12out_of_rangeD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt12out_of_rangeD2Ev(void *object) RETURNS_THIS;
+void _ZNSt13bad_exceptionD0Ev(void *object);
+void *_ZNSt13bad_exceptionD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt13bad_exceptionD2Ev(void *object) RETURNS_THIS;
+void _ZNSt13runtime_errorD0Ev(void *object);
+void *_ZNSt13runtime_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt13runtime_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt14overflow_errorD0Ev(void *object);
+void *_ZNSt14overflow_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt14overflow_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt15underflow_errorD0Ev(void *object);
+void *_ZNSt15underflow_errorD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt15underflow_errorD2Ev(void *object) RETURNS_THIS;
+void _ZNSt16invalid_argumentD0Ev(void *object);
+void *_ZNSt16invalid_argumentD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt16invalid_argumentD2Ev(void *object) RETURNS_THIS;
+void *_ZNSt20bad_array_new_lengthC1Ev(void *object) RETURNS_THIS;
+void *_ZNSt20bad_array_new_lengthC2Ev(void *object) RETURNS_THIS;
+void _ZNSt20bad_array_new_lengthD0Ev(void *object);
+void *_ZNSt20bad_array_new_lengthD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt20bad_array_new_lengthD2Ev(void *object) RETURNS_THIS;
+void *_ZNSt8bad_castC1Ev(void *object) RETURNS_THIS;
+void *_ZNSt8bad_castC2Ev(void *object) RETURNS_THIS;
+void _ZNSt8bad_castD0Ev(void *object);
+void *_ZNSt8bad_castD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt8bad_castD2Ev(void *object) RETURNS_THIS;
+void *_ZNSt9bad_allocC1Ev(void *object) RETURNS_THIS;
+void *_ZNSt9bad_allocC2Ev(void *object) RETURNS_THIS;
+void _ZNSt9bad_allocD0Ev(void *object);
+void *_ZNSt9bad_allocD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt9bad_allocD2Ev(void *object) RETURNS_THIS;
+void _ZNSt9exceptionD0Ev(void *object);
+void *_ZNSt9exceptionD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt9exceptionD2Ev(void *object) RETURNS_THIS;
+void _ZNSt9type_infoD0Ev(void *object);
+void *_ZNSt9type_infoD1Ev(void *object) RETURNS_THIS;
+void *_ZNSt9type_infoD2Ev(void *object) RETURNS_THIS;

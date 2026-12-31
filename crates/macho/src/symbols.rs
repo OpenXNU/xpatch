@@ -1,0 +1,115 @@
+use crate::fixups::symbol_name;
+use crate::parse::{MachoError, Section};
+use crate::swift::{self, MANGLED_PREFIX, WITNESS_SUFFIX};
+use object::LittleEndian;
+use object::macho::{
+    self, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64, SymtabCommand,
+};
+use object::read::macho::{ExportData, Nlist as _};
+use std::collections::BTreeMap;
+
+pub(crate) fn parse_function_starts(
+    data: &[u8],
+    cmd: Option<&LinkeditDataCommand<LittleEndian>>,
+    text_base: u64,
+    text: (u64, u64),
+) -> Result<Vec<u64>, MachoError> {
+    let Some(cmd) = cmd else {
+        return Err(MachoError::invalid("missing LC_FUNCTION_STARTS"));
+    };
+    let mut iter = cmd.function_starts(LittleEndian, data, text_base)?;
+    let mut out = Vec::new();
+    while let Some(addr) = iter.next()? {
+        if addr >= text.0 && addr < text.0 + text.1 {
+            out.push(addr);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+pub(crate) fn parse_exports(
+    data: &[u8],
+    trie: Option<&LinkeditDataCommand<LittleEndian>>,
+    info: Option<&DyldInfoCommand<LittleEndian>>,
+    text_base: u64,
+) -> Result<BTreeMap<String, u64>, MachoError> {
+    let mut out = BTreeMap::new();
+    let symbols = match (trie, info) {
+        (Some(trie), _) => trie.exports_trie(LittleEndian, data)?,
+        (None, Some(info)) => info.exports_trie(LittleEndian, data)?,
+        (None, None) => return Ok(out),
+    };
+    for sym in symbols {
+        let sym = sym?;
+        if sym.flags().kind() != macho::EXPORT_SYMBOL_FLAGS_KIND_REGULAR {
+            continue;
+        }
+        if let ExportData::Regular { address } = *sym.data() {
+            out.insert(symbol_name(sym.name())?, text_base + address);
+        }
+    }
+    Ok(out)
+}
+
+/// The names of closures, and of functions that call the methods of a type for a protocol. They
+/// are not exported.
+pub(crate) fn local_functions(
+    data: &[u8],
+    symtab: Option<&SymtabCommand<LittleEndian>>,
+) -> Result<BTreeMap<u64, String>, MachoError> {
+    let mut out = BTreeMap::new();
+    let Some(symtab) = symtab else {
+        return Ok(out);
+    };
+    let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data)?;
+    for symbol in table.iter().filter(|symbol| !symbol.is_undefined()) {
+        let name = String::from_utf8_lossy(symbol.name(LittleEndian, table.strings())?);
+        if let Some(name) = name.strip_prefix('_')
+            && name.starts_with(MANGLED_PREFIX)
+            && (name.ends_with(WITNESS_SUFFIX) || swift::is_closure(name))
+        {
+            out.insert(symbol.n_value(LittleEndian), name.to_string());
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_stubs(
+    data: &[u8],
+    sections: &[Section],
+    symtab: Option<&SymtabCommand<LittleEndian>>,
+    dysymtab: Option<&DysymtabCommand<LittleEndian>>,
+) -> Result<BTreeMap<u64, String>, MachoError> {
+    let mut out = BTreeMap::new();
+    let (Some(symtab), Some(dysymtab)) = (symtab, dysymtab) else {
+        return Ok(out);
+    };
+    let endian = LittleEndian;
+    let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(endian, data)?;
+    let indirect = dysymtab.indirect_symbols(endian, data)?;
+    let syms = table.symbols();
+    let strs = table.strings();
+    for sec in sections {
+        if (sec.flags & macho::SECTION_TYPE) != u32::from(macho::S_SYMBOL_STUBS.0)
+            || sec.reserved2 == 0
+        {
+            continue;
+        }
+        let stride = u64::from(sec.reserved2);
+        let count = sec.size / stride;
+        for i in 0..count {
+            let ind_idx = sec.reserved1 as usize + usize::try_from(i).unwrap_or(usize::MAX);
+            let Some(entry) = indirect.get(ind_idx) else {
+                return Err(MachoError::invalid("indirect symbol index out of bounds"));
+            };
+            let sym_idx = entry.get(endian).0 as usize;
+            let Some(nlist) = syms.get(sym_idx) else {
+                continue;
+            };
+            out.insert(sec.addr + i * stride, symbol_name(nlist.name(endian, strs)?)?);
+        }
+    }
+    Ok(out)
+}

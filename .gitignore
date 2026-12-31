@@ -1,0 +1,5 @@
+/target
+*.dylib
+*.o
+*.ll
+!crates/ir/src/*.ll

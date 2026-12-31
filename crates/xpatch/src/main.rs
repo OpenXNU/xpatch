@@ -1,0 +1,188 @@
+#![forbid(unsafe_code)]
+
+mod build;
+mod bundle;
+mod jobs;
+mod libcxx;
+mod linker;
+mod match_patch;
+mod method_types;
+mod native_users;
+mod objc_sections;
+mod split;
+mod toolchain;
+mod unsupported;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use libcxx::Libcxx;
+use method_types::TypeSources;
+use std::num::NonZero;
+use std::path::{Path, PathBuf};
+use std::{process, thread};
+use toolchain::Lto;
+
+#[derive(Parser)]
+#[command(name = "xpatch", about = "Translates arm64 programs and libraries for macOS to x86_64")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List functions and fingerprints in an arm64 dylib
+    List { library: PathBuf },
+    /// Count the unsupported instructions in arm64 dylibs
+    Scan {
+        #[arg(required = true)]
+        libraries: Vec<PathBuf>,
+    },
+    /// Find x86_64 files that cannot be used together with translated Swift libraries
+    CheckNative {
+        /// Programs and libraries that are not translated
+        #[arg(long, required = true, num_args = 1..)]
+        native: Vec<PathBuf>,
+        /// The arm64 dylibs that are translated
+        #[arg(required = true)]
+        libraries: Vec<PathBuf>,
+    },
+    /// Download the declarations of the frameworks of macOS
+    FetchDeclarations,
+    /// Show live A64 instruction coverage
+    Coverage,
+    /// Emit lifted LLVM IR (and optional C ABI glue)
+    Ir {
+        #[command(flatten)]
+        types: TypeSources,
+        #[arg(long)]
+        glue: Option<PathBuf>,
+        library: PathBuf,
+        patch_dir: PathBuf,
+        output: PathBuf,
+    },
+    /// Translate an arm64 program, library or app, and replace the patched functions
+    Build {
+        /// Use the instructions of this CPU, or `any` for all CPUs that macOS supports.
+        /// The default is the CPU of this machine
+        #[arg(long)]
+        cpu: Option<String>,
+        #[command(flatten)]
+        types: TypeSources,
+        #[arg(long)]
+        no_lto: bool,
+        /// A translated libc++, which programs written in C++ need. It is copied into the app, or
+        /// next to the new file
+        #[arg(long, value_name = "LIBRARY")]
+        libcxx: Option<PathBuf>,
+        /// How many threads to use. The default is one for each core
+        #[arg(short, long)]
+        jobs: Option<NonZero<usize>>,
+        /// List all functions that are used through pointers and not declared
+        #[arg(short, long)]
+        verbose: bool,
+        /// Crash when an unsupported instruction is reached instead of stopping the build
+        #[arg(long)]
+        trap_unsupported: bool,
+        library: PathBuf,
+        patch_dir: PathBuf,
+        output: PathBuf,
+    },
+}
+
+fn main() {
+    if let Err(err) = run(Cli::parse()) {
+        eprintln!("error: {err}");
+        process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.cmd {
+        Command::List { library } => build::cmd_list(&library),
+        Command::Scan { libraries } => unsupported::cmd_scan(&libraries),
+        Command::CheckNative { native, libraries } => {
+            native_users::cmd_check_native(&libraries, &native)
+        }
+        Command::FetchDeclarations => fetch_declarations(),
+        Command::Coverage => {
+            print_coverage();
+            Ok(())
+        }
+        Command::Ir { types, glue, library, patch_dir, output } => {
+            build::cmd_ir(&library, &patch_dir, &output, &types, glue.as_deref())
+        }
+        Command::Build {
+            cpu,
+            types,
+            no_lto,
+            libcxx,
+            jobs,
+            verbose,
+            trap_unsupported,
+            library,
+            patch_dir,
+            output,
+        } => {
+            let cpu = build::select_cpu(cpu);
+            let lto = if no_lto { Lto::Off } else { Lto::Full };
+            let jobs =
+                jobs.or_else(|| thread::available_parallelism().ok()).map_or(1, NonZero::get);
+            let is_bundle = library.is_dir();
+            let directory = if is_bundle {
+                bundle::library_directory(&library, &output)
+            } else {
+                output.parent().unwrap_or(Path::new("")).to_path_buf()
+            };
+            let libcxx = libcxx.map(|path| Libcxx::read(path, directory)).transpose()?;
+            let opts = build::BuildOpts {
+                lto,
+                jobs,
+                cpu,
+                types,
+                verbose,
+                trap_unsupported,
+                libcxx,
+                is_bundle,
+            };
+            let build = if is_bundle { bundle::cmd_build } else { build::cmd_build };
+            build(&library, &patch_dir, &output, &opts)
+        }
+    }
+}
+
+fn fetch_declarations() -> Result<()> {
+    let directory = patch::data_directory().context("HOME is not set")?;
+    let found = declarations::create()?;
+    patch::store_declarations(&directory, &found.functions, &found.methods)
+        .with_context(|| format!("write {}", directory.display()))?;
+    println!("{}: declarations of the frameworks", directory.display());
+    Ok(())
+}
+
+fn print_coverage() {
+    print_rows("available in", &isa::coverage::by_availability());
+    println!();
+    let classes = isa::coverage::by_class();
+    print_rows("class", &classes);
+    let total = isa::ClassCoverage {
+        name: "TOTAL",
+        supported: classes.iter().map(|row| row.supported).sum(),
+        total: classes.iter().map(|row| row.total).sum(),
+    };
+    print_row(&total);
+    println!("\nNot counted:");
+    for group in isa::coverage::EXCLUDED_GROUPS {
+        println!("  - {group}");
+    }
+}
+
+fn print_rows(title: &str, rows: &[isa::ClassCoverage]) {
+    println!("{title:<14} {:>9} {:>7} {:>8}", "supported", "total", "pct");
+    rows.iter().for_each(print_row);
+}
+
+fn print_row(row: &isa::ClassCoverage) {
+    let percent = f64::from(row.supported) * 100.0 / f64::from(row.total);
+    println!("{:<14} {:>9} {:>7} {percent:>7.1}%", row.name, row.supported, row.total);
+}
