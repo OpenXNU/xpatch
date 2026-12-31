@@ -46,6 +46,10 @@ impl Libraries {
         Ok((image, hashes))
     }
 
+    pub fn names(&self) -> Result<impl Iterator<Item = &str>> {
+        Ok(self.cache.as_ref().context("choose a shared cache with --cache")?.names())
+    }
+
     /// The path of the library with this file name in the shared cache.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
         let mut paths = self.cache.as_ref()?.names().map(PathBuf::from);

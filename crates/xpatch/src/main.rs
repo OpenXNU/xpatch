@@ -38,8 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List functions and fingerprints in an arm64 dylib
-    List { library: PathBuf },
+    /// List the functions and fingerprints in an arm64 dylib, or the libraries in the shared cache
+    List { library: Option<PathBuf> },
     /// Create a patch for a function
     NewPatch {
         library: PathBuf,
@@ -126,7 +126,7 @@ fn main() {
 fn run(cli: Cli) -> Result<()> {
     let files = Libraries::open(cli.cache.as_deref())?;
     match cli.cmd {
-        Command::List { library } => build::cmd_list(&files, &library),
+        Command::List { library } => build::cmd_list(&files, library.as_deref()),
         Command::NewPatch { library, function, name, patch_dir } => {
             patches::cmd_new(&files, &library, &function, name.as_deref(), &patch_dir)
         }

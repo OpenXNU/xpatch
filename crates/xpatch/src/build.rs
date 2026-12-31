@@ -11,6 +11,7 @@ use lift::{LiftOutput, Undeclared};
 use macho::Image;
 use patch::{Compiler, GlueRequest};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 use std::fs;
 use std::io::{self, BufWriter, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -101,20 +102,24 @@ fn translate(
     Ok(Translated { prep, lifted, glue, entries })
 }
 
-pub fn cmd_list(libraries: &Libraries, library: &Path) -> Result<()> {
+pub fn cmd_list(libraries: &Libraries, library: Option<&Path>) -> Result<()> {
+    let Some(library) = library else {
+        return print_lines(libraries.names()?);
+    };
     let (image, hashes) = libraries.load_with_hashes(library)?;
     let names: BTreeMap<u64, &str> =
         image.exports.iter().map(|(name, &addr)| (addr, name.as_str())).collect();
+    print_lines(image.functions.iter().map(|start| {
+        let name = names.get(start).unwrap_or(&"-");
+        format!("{start:#x} {:016x} {name}", hashes[start])
+    }))
+}
+
+fn print_lines(mut lines: impl Iterator<Item = impl Display>) -> Result<()> {
     let mut out = BufWriter::new(io::stdout().lock());
-    let mut print = || {
-        for start in &image.functions {
-            let name = names.get(start).unwrap_or(&"-");
-            writeln!(out, "{start:#x} {:016x} {name}", hashes[start])?;
-        }
-        out.flush()
-    };
+    let printed = lines.try_for_each(|line| writeln!(out, "{line}")).and_then(|()| out.flush());
     // Programs like `head` do not read everything.
-    print().or_else(|error| match error.kind() {
+    printed.or_else(|error| match error.kind() {
         ErrorKind::BrokenPipe => Ok(()),
         _ => Err(error.into()),
     })
