@@ -8,6 +8,7 @@ use object::macho::{self, BindDylib, MachHeader64, SymtabCommand};
 use object::read::macho::{ExportData, MachHeader as _, Nlist as _};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// The one for protocols from Swift is second.
@@ -29,25 +30,6 @@ pub(super) struct Library {
     exports: HashMap<String, Export>,
     linked: Vec<LinkedLibrary>,
     names: OnceCell<HashMap<u64, String>>,
-}
-
-impl Library {
-    fn name_at(&self, addr: u64) -> Option<&str> {
-        let names = self.names.get_or_init(|| {
-            let mut names: HashMap<u64, String> = HashMap::new();
-            for (name, export) in &self.exports {
-                let Export::Here(addr) = export else {
-                    continue;
-                };
-                let known = names.entry(*addr).or_insert_with(|| name.clone());
-                if name < known {
-                    known.clone_from(name);
-                }
-            }
-            names
-        });
-        names.get(&addr).map(String::as_str)
-    }
 }
 
 enum Export {
@@ -96,6 +78,14 @@ impl Cache {
         let bytes = self.read(start, len)?;
         let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
         self.read(start, len + u64::from(header.sizeofcmds.get(LE)))
+    }
+
+    pub(super) fn areas_of(&self, name: &str) -> Result<Vec<Range<u64>>, MachoError> {
+        let bytes = self.header(name)?;
+        let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
+        let commands = parse_commands(header, bytes.as_slice(), |_| Ok(Vec::new()))?;
+        let segments = commands.segments.iter();
+        Ok(segments.map(|segment| segment.vmaddr..segment.vmaddr + segment.vmsize).collect())
     }
 
     fn library(&self, name: &str) -> Result<Rc<Library>, MachoError> {
@@ -232,11 +222,43 @@ impl Cache {
     pub(super) fn import_at(&self, addr: u64, imports: &Imports) -> Option<Import> {
         imports.places.get(&addr).cloned().or_else(|| {
             imports.libraries.iter().zip(1..).find_map(|(linked, number)| {
-                let library = self.contains(&linked.name).then(|| self.library(&linked.name));
-                let name = library?.ok()?.name_at(addr)?.to_string();
+                let name = self.name_at(&linked.name, addr, &mut BTreeSet::new())?;
                 Some(Import { name, library: BindDylib(number) })
             })
         })
+    }
+
+    fn name_at(&self, library: &str, addr: u64, seen: &mut BTreeSet<String>) -> Option<String> {
+        if !self.contains(library) || !seen.insert(library.to_string()) {
+            return None;
+        }
+        let found = self.library(library).ok()?;
+        let names = found.names.get_or_init(|| self.names_of(library, &found));
+        names.get(&addr).cloned().or_else(|| {
+            let mut others = found.linked.iter().filter(|other| other.kind == LinkKind::Exported);
+            others.find_map(|other| self.name_at(&other.name, addr, seen))
+        })
+    }
+
+    /// If something has several names, the first one in the order of the alphabet.
+    fn names_of(&self, library: &str, found: &Library) -> HashMap<u64, String> {
+        let mut names: HashMap<u64, String> = HashMap::new();
+        for (name, export) in &found.exports {
+            let addr = match export {
+                Export::Here(addr) => Some(*addr),
+                Export::Other(..) => {
+                    self.find_export(library, name, &mut BTreeSet::new()).ok().flatten()
+                }
+            };
+            let Some(addr) = addr else {
+                continue;
+            };
+            let known = names.entry(addr).or_insert_with(|| name.clone());
+            if name < known {
+                known.clone_from(name);
+            }
+        }
+        names
     }
 
     fn find_anywhere(

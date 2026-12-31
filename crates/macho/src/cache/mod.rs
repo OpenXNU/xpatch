@@ -55,6 +55,7 @@ impl Image {
             cache.borrow(&mut commands, &imports, &outside, &lazy_libraries, &objc.pointers)?;
         functions.extend(borrowed.copied_stubs);
         functions.extend(own_stubs);
+        functions.extend(outside.local_functions(cache, &commands.sections));
         functions.extend(symbols::in_lazy_sections(&commands.sections, &outside.called));
         functions.sort_unstable();
         functions.dedup();

@@ -1,6 +1,6 @@
 use super::exports::Library;
 use crate::parse::MachoError;
-use core::cell::RefCell;
+use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 use object::LittleEndian as LE;
 use object::macho::{
@@ -31,6 +31,8 @@ pub struct Cache {
     /// The address of the first selector.
     pub(super) selectors: u64,
     pub(super) libraries: RefCell<BTreeMap<String, Rc<Library>>>,
+    /// The segments of all libraries.
+    areas: OnceCell<Vec<Range<u64>>>,
 }
 
 struct Mapping {
@@ -104,6 +106,7 @@ impl Cache {
             images,
             selectors: 0,
             libraries: RefCell::default(),
+            areas: OnceCell::new(),
         };
         cache.add_part(main)?;
         for path in paths {
@@ -171,6 +174,18 @@ impl Cache {
 
     pub(super) fn is_data(&self, addr: u64) -> bool {
         self.mapping(addr).is_ok_and(|mapping| mapping.slide.is_some())
+    }
+
+    /// Pointers can also belong to all libraries.
+    pub(super) fn belongs_to_library(&self, addr: u64) -> bool {
+        let areas = self.areas.get_or_init(|| {
+            let mut areas: Vec<_> =
+                self.names().flat_map(|name| self.areas_of(name).unwrap_or_default()).collect();
+            areas.sort_by_key(|area| area.start);
+            areas
+        });
+        let next = areas.partition_point(|area| area.start <= addr);
+        next.checked_sub(1).is_some_and(|index| areas[index].contains(&addr))
     }
 
     /// Data that has no pointers and belongs to all libraries, which are strings.

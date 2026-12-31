@@ -1,9 +1,10 @@
 //! Finds everything outside of a library that its code uses directly.
 use super::file::Cache;
-use crate::parse::MachoError;
+use crate::parse::{MachoError, Section};
 use std::collections::{BTreeMap, BTreeSet};
 
 const INSN_BYTES: u64 = 4;
+const PACIBSP: [u8; 4] = 0xd503_237f_u32.to_le_bytes();
 const RET: u32 = 0xd65f_03c0;
 const MAX_HELPER_BYTES: u64 = 16 * INSN_BYTES;
 const PAGE_BYTES: u64 = 4096;
@@ -185,6 +186,17 @@ impl Cache {
 }
 
 impl Outside {
+    /// Assembly code can call functions that the library does not list.
+    pub(super) fn local_functions(
+        &self,
+        cache: &Cache,
+        sections: &[Section],
+    ) -> impl Iterator<Item = u64> {
+        let sections = sections.iter().filter(|section| section.has_functions());
+        let called = sections.flat_map(|s| self.called.range(s.addr..s.addr + s.size)).copied();
+        called.filter(|&addr| cache.read(addr, INSN_BYTES).is_ok_and(|word| word == PACIBSP))
+    }
+
     pub(super) fn find_pages(&mut self, code: &[u8], start: u64) {
         let next = words(code, start).skip(1);
         self.pages.extend(words(code, start).zip(next).filter_map(

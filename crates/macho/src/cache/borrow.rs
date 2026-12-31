@@ -305,7 +305,11 @@ impl Cache {
         fixups.retain(|(vmaddr, _)| !lazy.iter().any(|range| range.contains(vmaddr)));
         let mut known: Vec<Range<u64>> = own.iter().map(own_range).collect();
         let mut pieces = BTreeMap::new();
-        for &addr in &outside.addresses {
+        let mut addresses = outside.addresses.clone();
+        addresses.extend(fixups.iter().map(|&(_, target)| without_tag(target)).filter(|&target| {
+            !is_inside(own, target) && self.is_data(target) && !self.belongs_to_library(target)
+        }));
+        for addr in addresses {
             if self.is_data(addr) {
                 let used = self.pointer(addr)?.filter(|&target| {
                     let target = without_tag(target);
