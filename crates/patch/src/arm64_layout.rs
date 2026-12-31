@@ -137,7 +137,9 @@ fn gp_class(ty: &LlvmType) -> Result<GpClass, String> {
             Ok(GpClass { count: 1, bytes, align: bytes })
         }
         LlvmType::Int { bits: 128 } => Ok(GpClass { count: 2, bytes: 16, align: 16 }),
-        LlvmType::Array { count: 2, elem } if **elem == (LlvmType::Int { bits: 64 }) => {
+        LlvmType::Array { count: 2, elem }
+            if matches!(**elem, LlvmType::Ptr | LlvmType::Int { bits: 64 }) =>
+        {
             Ok(GpClass { count: 2, bytes: 16, align: 8 })
         }
         other => Err(format!("arm64 passes a type that is not supported ({other:?})")),
