@@ -91,8 +91,9 @@ int main(int argc, char **argv) {
 
 #[test]
 fn end_to_end_c_rust_patches_and_threaded_atomics() {
-    let tmp = make_temp_dir("e2e");
-    let lib_arm = build_arm64_sample(&tmp);
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
+    let lib_arm = build_arm64_sample(tmp);
     let list_out = run_xpatch(&["list", lib_arm.to_str().unwrap()]);
     let fp_add = find_fp(&list_out, "add_pair");
     let fp_scale = find_fp(&list_out, "scale_val");
@@ -127,7 +128,6 @@ fn end_to_end_c_rust_patches_and_threaded_atomics() {
         .unwrap();
     assert!(st.success(), "compile harness");
     let st = Command::new(&harness).arg(&lib_x64).status().unwrap();
-    let _ = fs::remove_dir_all(&tmp);
     assert!(st.success(), "end-to-end harness failed with {st}");
 }
 
@@ -164,7 +164,8 @@ fn reads_arm64_from_universal_files() {
 
 #[test]
 fn unsupported_instructions_become_traps_on_request() {
-    let tmp = make_temp_dir("unsupported");
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let patches = tmp.join("patches");
     fs::create_dir_all(&patches).unwrap();
     fs::write(
@@ -173,7 +174,7 @@ fn unsupported_instructions_become_traps_on_request() {
     )
     .unwrap();
     let library = build_arm64_library(
-        &tmp,
+        tmp,
         "void matrix(void) { __asm__(\".long 0x00201000\"); }\n\
          long flags(void) { long v; __asm__(\"sqadd s0, s0, s0\\n mrs %0, fpsr\" : \"=r\"(v)); return v; }\n\
          long seven(void) { return 7; }",
@@ -195,12 +196,12 @@ fn unsupported_instructions_become_traps_on_request() {
     assert!(String::from_utf8_lossy(&built.stderr).contains("fpsr.QC is not supported"));
     let scan = run_xpatch(&["scan", library.to_str().unwrap()]);
     assert!(scan.contains(" 2 unsupported"), "{scan}");
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn patch_info_comes_from_the_compiler() {
-    let tmp = make_temp_dir("info");
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let (work, dir) = (tmp.join("work"), tmp.join("patches"));
     fs::create_dir_all(&work).unwrap();
     fs::create_dir_all(&dir).unwrap();
@@ -233,7 +234,6 @@ fn patch_info_comes_from_the_compiler() {
     ] {
         assert!(load(bad).is_err(), "accepted {bad}");
     }
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 fn build_arm64_sample(tmp: &Path) -> PathBuf {
@@ -323,11 +323,4 @@ fn find_fp(list_out: &str, name: &str) -> String {
         }
     }
     panic!("symbol {name} not found in:\n{list_out}");
-}
-
-fn make_temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xpatch-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }

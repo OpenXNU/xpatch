@@ -58,7 +58,7 @@ fn cssc_against_older_instructions() {
     for (index, case) in cases.iter().enumerate() {
         records.extend(build_inputs(case.kind, &mut rng).into_iter().map(|state| (index, state)));
     }
-    run_and_verify("cssc", &references, &cases, &records);
+    run_and_verify(&references, &cases, &records);
 }
 
 fn compare(size: u32, rn: u32, rm: u32) -> u32 {

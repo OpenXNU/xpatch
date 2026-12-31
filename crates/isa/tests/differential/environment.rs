@@ -24,13 +24,13 @@ fn is_float(case: &TestCase) -> bool {
     matches!(case.kind, CaseKind::FloatArith | CaseKind::SimdFloatArith) && case.words.len() == 1
 }
 
-fn verify(name: &str, cases: &[InstCase]) {
+fn verify(cases: &[InstCase]) {
     let mut rng = Rng(SEED);
     let mut records: Vec<(usize, State)> = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         records.extend(build_inputs(case.kind, &mut rng).into_iter().map(|state| (index, state)));
     }
-    run_and_verify(name, cases, cases, &records);
+    run_and_verify(cases, cases, &records);
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn rounding_modes() {
             kind: case.kind,
         })
     });
-    verify("rounding", &cases.collect::<Vec<_>>());
+    verify(&cases.collect::<Vec<_>>());
 }
 
 #[test]
@@ -57,5 +57,5 @@ fn exception_flags() {
         words: [&[CLEAR_FPSR], case.words, &[READ_FPSR]].concat(),
         kind: case.kind,
     });
-    verify("flags", &cases.collect::<Vec<_>>());
+    verify(&cases.collect::<Vec<_>>());
 }

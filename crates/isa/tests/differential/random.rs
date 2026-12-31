@@ -1,5 +1,5 @@
 use crate::classify::{classify_insn, is_testable_dp, op_tag};
-use crate::{InstCase, Rng, State, make_temp_dir, runners};
+use crate::{InstCase, Rng, State, runners};
 use arm64::PhysReg;
 use isa::{CaseKind, Insn};
 use std::collections::HashSet;
@@ -77,12 +77,11 @@ fn random_data_processing_against_qemu_aarch64() {
             records.push((idx, st));
         }
     }
-    run_and_verify("rand-diff", &cases, &cases, &records);
+    run_and_verify(&cases, &cases, &records);
 }
 
 /// `references` are the instructions that QEMU runs for each case.
 pub(crate) fn run_and_verify(
-    tag: &str,
     references: &[InstCase],
     cases: &[InstCase],
     records: &[(usize, State)],
@@ -93,14 +92,14 @@ pub(crate) fn run_and_verify(
         st.encode(&mut stdin_bytes);
     }
 
-    let tmp = make_temp_dir(tag);
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let in_path = tmp.join("inputs.bin");
     fs::write(&in_path, &stdin_bytes).unwrap();
-    let arm_bin = runners::build_arm64_runner(&tmp, references);
-    let x64_bin = runners::build_x64_runner(&tmp, cases);
+    let arm_bin = runners::build_arm64_runner(tmp, references);
+    let x64_bin = runners::build_x64_runner(tmp, cases);
     let arm_out = runners::run_arm64(&arm_bin, &in_path);
     let x64_out = runners::run_with_stdin(&mut Command::new(&x64_bin), &in_path);
-    let _ = fs::remove_dir_all(&tmp);
 
     verify_outputs(cases, records, &arm_out, &x64_out);
 }

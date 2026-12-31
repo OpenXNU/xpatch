@@ -108,12 +108,13 @@ fn unoptimized_library() {
 }
 
 fn check_library(opt: &str) {
-    let tmp = make_temp_dir(&format!("rev{opt}"));
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let pdir = tmp.join("patches");
     fs::create_dir_all(&pdir).unwrap();
     let hdr = pdir.join("signatures.h");
     fs::write(&hdr, REVIEW_HEADER_H).unwrap();
-    let lib_arm = build_arm64_review_lib(&tmp, &pdir, opt);
+    let lib_arm = build_arm64_review_lib(tmp, &pdir, opt);
 
     let bin = env!("CARGO_BIN_EXE_xpatch");
     let ir_path = tmp.join("review.ll");
@@ -131,8 +132,7 @@ fn check_library(opt: &str) {
     );
     assert!(ir_text.contains("load volatile"), "wait_flag load must be volatile");
 
-    run_review_runner(&tmp, &pdir, &ir_text, &glue_path);
-    let _ = fs::remove_dir_all(&tmp);
+    run_review_runner(tmp, &pdir, &ir_text, &glue_path);
 }
 
 fn run_review_runner(tmp: &Path, pdir: &Path, ir_text: &str, glue_path: &Path) {
@@ -199,11 +199,4 @@ fn build_arm64_review_lib(tmp: &Path, inc_dir: &Path, opt: &str) -> PathBuf {
         .unwrap();
     assert!(st.success(), "link arm64 review lib");
     dylib
-}
-
-fn make_temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xpatch-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }

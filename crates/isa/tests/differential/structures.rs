@@ -27,7 +27,7 @@ fn structure_loads_and_stores_against_qemu_aarch64() {
     for (index, case) in cases.iter().enumerate() {
         records.extend(build_inputs(case.kind, &mut rng).into_iter().map(|state| (index, state)));
     }
-    run_and_verify("structures", &cases, &cases, &records);
+    run_and_verify(&cases, &cases, &records);
 }
 
 /// Every opcode, size, lane and register count, starting at v0 so that at most v3 is used.

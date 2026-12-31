@@ -22,19 +22,19 @@ fn check_all_directions(opt: &str) {
     eprintln!("abi_bridge seed = {SEED:#018x}");
     let mut rng = cases::Rng(SEED);
     let cases = cases::build_cases(&mut rng);
-    let tmp = make_temp_dir(&format!("abi{opt}"));
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let pdir = tmp.join("patches");
     fs::create_dir_all(&pdir).unwrap();
 
     let (hdr, arm_c, nat_c, main_c) = cases::generate_sources(&cases, &mut rng);
     fs::write(pdir.join("signatures.h"), &hdr).unwrap();
-    let lib_arm = compile_arm64_lib(&tmp, &pdir, &arm_c, opt);
-    write_two_patches(&tmp, &pdir, &lib_arm);
+    let lib_arm = compile_arm64_lib(tmp, &pdir, &arm_c, opt);
+    write_two_patches(tmp, &pdir, &lib_arm);
 
-    let (ir_path, glue_path) = lift_with_glue(&tmp, &lib_arm);
-    compile_and_run(&tmp, &pdir, &ir_path, &glue_path, &nat_c, &main_c);
-    verify_refusals(&tmp, &lib_arm, &hdr);
-    let _ = fs::remove_dir_all(&tmp);
+    let (ir_path, glue_path) = lift_with_glue(tmp, &lib_arm);
+    compile_and_run(tmp, &pdir, &ir_path, &glue_path, &nat_c, &main_c);
+    verify_refusals(tmp, &lib_arm, &hdr);
 }
 
 fn write_two_patches(tmp: &Path, pdir: &Path, lib_arm: &Path) {
@@ -205,11 +205,4 @@ fn verify_refusals(tmp: &Path, lib_arm: &Path, base_hdr: &str) {
             "{tag}: got {err}"
         );
     }
-}
-
-fn make_temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xpatch-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }

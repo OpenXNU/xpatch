@@ -262,6 +262,7 @@ dependencies = [
  "object",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

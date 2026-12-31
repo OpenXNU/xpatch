@@ -225,16 +225,14 @@ mod tests {
 
     #[test]
     fn all_declarations_are_valid() {
-        let tmp = std::env::temp_dir().join(format!("xpatch-system-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
-        let compiler = Compiler::new(&tmp, &tmp).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let compiler = Compiler::new(tmp.path(), tmp.path()).unwrap();
         let system = System::read();
         let names: Vec<String> = system.functions.keys().map(ToString::to_string).collect();
         let selectors: Vec<String> = system.selectors.keys().map(ToString::to_string).collect();
         let (names, selectors) = (names.iter().collect(), selectors.iter().collect());
         let header = add_system_declarations(&compiler, None, &names, &selectors).unwrap();
         let nodes = read_ast(&compiler, &header.unwrap()).unwrap();
-        std::fs::remove_dir_all(&tmp).unwrap();
         let found: BTreeSet<_> = nodes.iter().map(|node| &node.name).collect();
         let missing: Vec<_> = names.iter().filter(|&name| !found.contains(name)).collect();
         assert!(missing.is_empty(), "{missing:?}");

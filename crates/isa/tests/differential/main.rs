@@ -9,7 +9,6 @@ mod structures;
 
 use isa::{CaseKind, TestCase, VarField};
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 const SEED: u64 = 0x5850_4154_4348_0011;
@@ -86,14 +85,14 @@ fn differential_against_qemu_aarch64() {
         st.encode(&mut stdin_bytes);
     }
 
-    let tmp = make_temp_dir("diff");
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
     let in_path = tmp.join("inputs.bin");
     fs::write(&in_path, &stdin_bytes).unwrap();
-    let arm_bin = runners::build_arm64_runner(&tmp, &cases);
-    let x64_bin = runners::build_x64_runner(&tmp, &cases);
+    let arm_bin = runners::build_arm64_runner(tmp, &cases);
+    let x64_bin = runners::build_x64_runner(tmp, &cases);
     let arm_out = runners::run_arm64(&arm_bin, &in_path);
     let x64_out = runners::run_with_stdin(&mut Command::new(&x64_bin), &in_path);
-    let _ = fs::remove_dir_all(&tmp);
 
     assert_eq!(arm_out.len(), records.len() * STATE_BYTES);
     assert_eq!(x64_out.len(), records.len() * STATE_BYTES);
@@ -271,11 +270,4 @@ pub(crate) fn eq_simd_fp_arith(a: [u64; 2], b: [u64; 2]) -> bool {
                 x == y || (is_f16_qnan(x) && is_f16_qnan(y))
             })
     })
-}
-
-pub(crate) fn make_temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("xpatch-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }
