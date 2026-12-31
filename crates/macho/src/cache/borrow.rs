@@ -1,10 +1,12 @@
 use super::code::{Goal, Outside};
-use super::exports::Imports;
+use super::exports::{Import, Imports};
 use super::file::Cache;
 use crate::commands::{Commands, SELECTOR_STUBS};
 use crate::fixups::Fixup;
 use crate::lazy::LazyLibrary;
 use crate::parse::{MachoError, Section, Segment};
+use crate::swift;
+use crate::symbols::LAZY_SECTIONS;
 use core::ops::Range;
 use object::macho::{S_ATTR_PURE_INSTRUCTIONS, S_SYMBOL_STUBS, SECTION_TYPE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +16,7 @@ const POINTER_BYTES: u64 = 8;
 const IMPORT_TABLE: u64 = 1 << 49;
 /// Where the name is in a protocol.
 const PROTOCOL_NAME: u64 = 8;
+const PROTOCOL_LIST: &str = "__objc_protolist";
 const MESSAGE_STUB_BYTES: u64 = 16;
 /// Parts that are closer to each other become one segment.
 const MAX_GAP: u64 = 4 * PAGE_BYTES;
@@ -92,18 +95,19 @@ fn join_pages(segments: Vec<Segment>, pieces: &BTreeMap<u64, Vec<u8>>) -> Vec<Se
 
 /// Stubs in the cache do not tell which library they belong to, unlike the pointers of a file.
 fn add_import_table(
+    cache: &Cache,
     segments: &mut Vec<Segment>,
     imports: &Imports,
     outside: &Outside,
 ) -> Vec<Fixup> {
     let targets: BTreeSet<u64> = outside.jumps.values().filter_map(|goal| goal.target()).collect();
-    let used = targets.into_iter().filter_map(|target| imports.at(target));
+    let used = targets.into_iter().filter_map(|target| cache.import_at(target, imports));
     let slots = (IMPORT_TABLE..).step_by(POINTER_BYTES as usize);
     let fixups: Vec<Fixup> = slots
         .zip(used)
         .map(|(vmaddr, import)| Fixup::Bind {
             vmaddr,
-            symbol: import.name.clone(),
+            symbol: import.name,
             addend: 0,
             library: import.library,
         })
@@ -125,26 +129,32 @@ fn add_import_table(
 
 /// What the library uses from common parts of the cache.
 pub(super) struct Borrowed {
-    pub message_stubs: Vec<u64>,
+    pub copied_stubs: Vec<u64>,
     pub fixups: Vec<Fixup>,
 }
 
 impl Outside {
+    /// Also returns the stubs of functions without a name, which can only be in the library itself.
     pub(super) fn stubs(
         &self,
+        cache: &Cache,
         imports: &Imports,
         exports: &BTreeMap<String, u64>,
-    ) -> Result<BTreeMap<u64, String>, MachoError> {
+    ) -> (BTreeMap<u64, String>, Vec<u64>) {
         let name = |target: u64| {
-            let import = imports.at(target).map(|import| &import.name);
-            let own = || exports.iter().find(|&(_, &addr)| addr == target).map(|(name, _)| name);
-            import.or_else(own).cloned().ok_or_else(|| {
-                MachoError::invalid(format!("the function at {target:#x} has no name"))
-            })
+            let import = cache.import_at(target, imports).map(|import| import.name);
+            let own = || exports.iter().find(|&(_, &addr)| addr == target);
+            import.or_else(|| Some(own()?.0.clone()))
         };
-        let jumps = self.jumps.iter();
-        let functions = jumps.filter_map(|(&addr, goal)| Some((addr, goal.target()?)));
-        functions.map(|(addr, target)| Ok((addr, name(target)?))).collect()
+        let (mut named, mut unnamed) = (BTreeMap::new(), Vec::new());
+        for (&addr, goal) in &self.jumps {
+            match goal.target().map(name) {
+                Some(Some(name)) => _ = named.insert(addr, name),
+                Some(None) => unnamed.push(addr),
+                None => {}
+            }
+        }
+        (named, unnamed)
     }
 }
 
@@ -163,14 +173,18 @@ impl Cache {
             }
         }
         let is_own_code = |addr| is_own(addr) && !stubs.iter().any(|range| range.contains(&addr));
-        let functions = |addr| imports.at(addr).is_some() || is_own_code(addr);
+        let functions = |addr| is_own_code(addr) || self.import_at(addr, imports).is_some();
         let mut out = Outside::default();
+        let helpers = commands.sections.iter().filter(|s| LAZY_SECTIONS.contains(&&*s.sectname));
+        for section in helpers {
+            out.find_pages(&self.read(section.addr, section.size)?, section.addr);
+        }
         let is_code = |section: &&Section| section.flags & S_ATTR_PURE_INSTRUCTIONS.0 != 0;
         for section in commands.sections.iter().filter(is_code) {
             let code = self.read(section.addr, section.size)?;
             self.find_outside(&code, section.addr, &is_own, &is_own_code, &functions, &mut out)?;
         }
-        let stubs = out.jumps.iter().filter(|&(_, goal)| *goal == Goal::Message);
+        let stubs = out.jumps.iter().filter(|&(_, goal)| *goal == Goal::Copy);
         for addr in stubs.map(|(&addr, _)| addr).collect::<Vec<_>>() {
             let code = self.read(addr, MESSAGE_STUB_BYTES)?;
             self.find_outside(&code, addr, &is_own, &is_own_code, &functions, &mut out)?;
@@ -186,13 +200,19 @@ impl Cache {
         is_known: &impl Fn(u64) -> bool,
     ) -> Option<Fixup> {
         let place = without_tag(target);
-        if let Some((import, addend)) = imports.around(place) {
-            let (symbol, library) = (import.name.clone(), import.library);
-            return Some(Fixup::Bind { vmaddr, symbol, addend: addend.cast_signed(), library });
+        if is_known(place) && imports.around(place).is_none() {
+            return Some(Fixup::Rebase { vmaddr, target });
         }
-        let own = is_known(place).then_some(target);
-        let target = own.or_else(|| self.own_protocol(place, imports))?;
-        Some(Fixup::Rebase { vmaddr, target })
+        let import = imports.around(place).map(|(import, addend)| (import.clone(), addend));
+        let (import, addend) = match import {
+            Some(import) => import,
+            None => match self.own_protocol(place, imports) {
+                Some(target) => return Some(Fixup::Rebase { vmaddr, target }),
+                None => (self.import_at(place, imports)?, 0),
+            },
+        };
+        let Import { name: symbol, library } = import;
+        Some(Fixup::Bind { vmaddr, symbol, addend: addend.cast_signed(), library })
     }
 
     /// What a pointer that belongs to all libraries leads to.
@@ -206,12 +226,52 @@ impl Cache {
         self.fixup(slot, target, imports, &|addr| is_inside(segments, addr))
     }
 
+    /// Pointers of other parts of the cache that the data of Swift refers to.
+    pub(super) fn swift_references(
+        &self,
+        commands: &Commands<'_>,
+        exports: &BTreeMap<String, u64>,
+        functions: &[u64],
+    ) -> Result<Vec<u64>, MachoError> {
+        let own = &commands.segments;
+        let mut fixups = Vec::new();
+        for segment in own {
+            let pointers = self.pointers(segment.vmaddr..segment.vmaddr + segment.vmsize)?;
+            let inside = pointers.into_iter().filter(|&(_, target)| is_inside(own, target));
+            fixups.extend(inside.map(|(vmaddr, target)| Fixup::Rebase { vmaddr, target }));
+        }
+        let found = swift::read(&commands.sections, own, &fixups, exports, functions)?;
+        let targets = found.references.values().map(|reference| reference.target);
+        Ok(targets.filter(|&target| !is_inside(own, target)).collect())
+    }
+
+    /// The protocols of the library, also without a symbol table.
+    pub(super) fn listed_protocols(
+        &self,
+        commands: &Commands<'_>,
+    ) -> Result<BTreeMap<String, u64>, MachoError> {
+        let mut out = BTreeMap::new();
+        for list in commands.sections.iter().filter(|section| section.sectname == PROTOCOL_LIST) {
+            for (_, protocol) in self.pointers(list.addr..list.addr + list.size)? {
+                if is_inside(&commands.segments, protocol)
+                    && let Some(name) = self.protocol_name(protocol)
+                {
+                    out.insert(name, protocol);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn protocol_name(&self, protocol: u64) -> Option<String> {
+        let mut name = self.string(self.pointer(protocol + PROTOCOL_NAME).ok()??).ok()?;
+        name.pop();
+        String::from_utf8(name).ok()
+    }
+
     /// All libraries use the same copy of a protocol, but each of them also has its own.
     fn own_protocol(&self, addr: u64, imports: &Imports) -> Option<u64> {
-        let name = self.pointer(addr + PROTOCOL_NAME).ok()??;
-        let mut name = self.string(name).ok()?;
-        name.pop();
-        imports.protocols.get(std::str::from_utf8(&name).ok()?).copied()
+        imports.protocols.get(&self.protocol_name(addr)?).copied()
     }
 
     /// Adds copies of the used pointers, strings and stubs to the segments of the library.
@@ -249,11 +309,15 @@ impl Cache {
             if self.is_data(addr) {
                 let used = self.pointer(addr)?.filter(|&target| {
                     let target = without_tag(target);
-                    imports.around(target).is_some() || is_inside(own, target)
+                    imports.around(target).is_some()
+                        || is_inside(own, target)
+                        || self.import_at(target, imports).is_some()
                 });
                 if let Some(target) = used {
                     pieces.insert(addr, vec![0; POINTER_BYTES as usize]);
                     fixups.push((addr, target));
+                } else if self.is_null(addr)? {
+                    pieces.insert(addr, vec![0; POINTER_BYTES as usize]);
                 }
             } else if self.is_constant(addr) {
                 pieces.insert(addr, self.string(addr)?);
@@ -265,9 +329,9 @@ impl Cache {
                 pieces.insert(target, self.string(target)?);
             }
         }
-        let stubs = outside.jumps.iter().filter(|&(_, goal)| *goal == Goal::Message);
-        let message_stubs: Vec<u64> = stubs.map(|(&addr, _)| addr).collect();
-        for &addr in &message_stubs {
+        let stubs = outside.jumps.iter().filter(|&(_, goal)| *goal == Goal::Copy);
+        let copied_stubs: Vec<u64> = stubs.map(|(&addr, _)| addr).collect();
+        for &addr in &copied_stubs {
             pieces.insert(addr, self.read(addr, MESSAGE_STUB_BYTES)?);
         }
         known.extend(pieces.iter().map(|(&start, bytes)| start..start + bytes.len() as u64));
@@ -277,7 +341,7 @@ impl Cache {
             next.checked_sub(1).is_some_and(|index| known[index].contains(&addr))
         };
         commands.segments = join_pages(std::mem::take(&mut commands.segments), &pieces);
-        commands.sections.extend(message_stubs.iter().map(|&addr| Section {
+        commands.sections.extend(copied_stubs.iter().map(|&addr| Section {
             segname: String::new(),
             sectname: SELECTOR_STUBS.to_string(),
             addr,
@@ -297,7 +361,7 @@ impl Cache {
             })
         });
         let mut fixups = pointers.collect::<Result<Vec<_>, _>>()?;
-        fixups.extend(add_import_table(&mut commands.segments, imports, outside));
-        Ok(Borrowed { message_stubs, fixups })
+        fixups.extend(add_import_table(self, &mut commands.segments, imports, outside));
+        Ok(Borrowed { copied_stubs, fixups })
     }
 }

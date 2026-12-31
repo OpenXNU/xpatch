@@ -1,3 +1,4 @@
+use crate::commands::SELECTOR_STUBS;
 use crate::fixups::symbol_name;
 use crate::parse::{MachoError, Section};
 use crate::swift::{self, MANGLED_PREFIX, WITNESS_SUFFIX};
@@ -9,13 +10,17 @@ use object::macho::{
 use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
 use std::collections::{BTreeMap, BTreeSet};
 
-const LAZY_SECTIONS: [&str; 3] = ["__lazy_helpers", "__delay_stubs", "__delay_helper"];
+pub(crate) const LAZY_SECTIONS: [&str; 3] = ["__lazy_helpers", "__delay_stubs", "__delay_helper"];
+
+pub(crate) fn is_made_by_linker(section: &str) -> bool {
+    section == SELECTOR_STUBS || LAZY_SECTIONS.contains(&section)
+}
 
 pub(crate) fn parse_function_starts<'a>(
     data: impl ReadRef<'a>,
     cmd: Option<&LinkeditDataCommand<LittleEndian>>,
     text_base: u64,
-    text: (u64, u64),
+    sections: &[Section],
 ) -> Result<Vec<u64>, MachoError> {
     let Some(cmd) = cmd else {
         return Err(MachoError::invalid("missing LC_FUNCTION_STARTS"));
@@ -23,7 +28,8 @@ pub(crate) fn parse_function_starts<'a>(
     let mut iter = cmd.function_starts(LittleEndian, data, text_base)?;
     let mut out = Vec::new();
     while let Some(addr) = iter.next()? {
-        if addr >= text.0 && addr < text.0 + text.1 {
+        let mut code = sections.iter().filter(|section| section.has_functions());
+        if code.any(|section| (section.addr..section.addr + section.size).contains(&addr)) {
             out.push(addr);
         }
     }
@@ -90,14 +96,20 @@ pub(crate) fn lazy_functions<'a>(
     symtab: Option<&SymtabCommand<LittleEndian>>,
     sections: &[Section],
 ) -> Result<BTreeSet<u64>, MachoError> {
-    let sections = sections.iter().filter(|s| LAZY_SECTIONS.contains(&s.sectname.as_str()));
-    let ranges: Vec<_> = sections.map(|s| s.addr..s.addr + s.size).collect();
-    let Some(symtab) = symtab.filter(|_| !ranges.is_empty()) else {
+    let Some(symtab) = symtab else {
         return Ok(BTreeSet::new());
     };
     let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data)?;
-    let addrs = table.iter().map(|symbol| symbol.n_value(LittleEndian));
-    Ok(addrs.filter(|addr| ranges.iter().any(|range| range.contains(addr))).collect())
+    let addrs = table.iter().map(|symbol| symbol.n_value(LittleEndian)).collect();
+    Ok(in_lazy_sections(sections, &addrs).collect())
+}
+
+pub(crate) fn in_lazy_sections(
+    sections: &[Section],
+    addrs: &BTreeSet<u64>,
+) -> impl Iterator<Item = u64> {
+    let sections = sections.iter().filter(|s| LAZY_SECTIONS.contains(&s.sectname.as_str()));
+    sections.flat_map(|s| addrs.range(s.addr..s.addr + s.size)).copied()
 }
 
 pub(crate) fn parse_stubs(

@@ -10,6 +10,7 @@ use crate::objc::ObjC;
 use crate::shared_types::SharedType;
 use crate::swift::{self, Swift};
 use crate::symbols;
+use crate::symbols::is_made_by_linker;
 use crate::thread_vars::ThreadVars;
 use object::LittleEndian;
 use object::macho::{self, MachHeader64};
@@ -63,6 +64,14 @@ impl Section {
     #[must_use]
     pub fn kind(&self) -> macho::SectionType {
         macho::SectionFlags(self.flags).typ()
+    }
+
+    /// Whether the section contains functions of the library, and not only stubs.
+    #[must_use]
+    pub fn has_functions(&self) -> bool {
+        self.flags & macho::S_ATTR_PURE_INSTRUCTIONS.0 != 0
+            && self.kind() == macho::S_REGULAR
+            && !is_made_by_linker(&self.sectname)
     }
 }
 
@@ -231,6 +240,9 @@ impl Image {
         for (i, &chunk) in bytes.as_chunks::<INSN_BYTES>().0.iter().enumerate() {
             out.push((start + (i as u64) * (INSN_BYTES as u64), u32::from_le_bytes(chunk)));
         }
+        // The linker fills the space after some functions with zeros.
+        let padding = out.iter().rev().take_while(|&&(_, word)| word == 0).count();
+        out.truncate((out.len() - padding).max(1));
         Ok(out)
     }
 }

@@ -7,6 +7,7 @@ mod code;
 mod exports;
 mod file;
 mod objc;
+mod thread_vars;
 
 pub use file::Cache;
 
@@ -30,18 +31,21 @@ impl Image {
             cache.read(segment.vmaddr.get(LE), segment.filesize.get(LE).min(segment.vmsize.get(LE)))
         })?;
         commands.segments.retain(|segment| !COMMON_SEGMENTS.contains(&segment.name.as_str()));
+        thread_vars::restore(&mut commands)?;
         let linkedit = commands.linkedit;
         let data = cache.part(linkedit)?;
         let mut functions = commands.functions(data)?;
         let exports = commands.regular_exports(data)?;
         let local_names = symbols::local_functions(data, commands.symtab)?;
-        let imports = cache.imports(commands.symtab, linkedit, &commands.linkage.libraries)?;
+        let mut imports = cache.imports(commands.symtab, linkedit, &commands.linkage.libraries)?;
 
+        imports.protocols.extend(cache.listed_protocols(&commands)?);
         let mut outside = cache.outside(&commands, &imports)?;
+        outside.addresses.extend(cache.swift_references(&commands, &exports, &functions)?);
         let objc = cache.restore_objc(&commands)?;
         objc.write(&mut commands);
         outside.addresses.extend(&objc.strings);
-        let stubs = outside.stubs(&imports, &exports)?;
+        let (stubs, own_stubs) = outside.stubs(cache, &imports, &exports);
         let exceptions = Tables::new(&commands.segments, commands.text_base, |slot| {
             cache.find_target(&commands.segments, &imports, slot)
         });
@@ -49,8 +53,11 @@ impl Image {
         let lazy_libraries = commands.lazy_libraries(data)?;
         let borrowed =
             cache.borrow(&mut commands, &imports, &outside, &lazy_libraries, &objc.pointers)?;
-        functions.extend(borrowed.message_stubs);
+        functions.extend(borrowed.copied_stubs);
+        functions.extend(own_stubs);
+        functions.extend(symbols::in_lazy_sections(&commands.sections, &outside.called));
         functions.sort_unstable();
+        functions.dedup();
         Contents {
             commands,
             functions,

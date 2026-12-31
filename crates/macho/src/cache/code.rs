@@ -4,6 +4,8 @@ use crate::parse::MachoError;
 use std::collections::{BTreeMap, BTreeSet};
 
 const INSN_BYTES: u64 = 4;
+const RET: u32 = 0xd65f_03c0;
+const MAX_HELPER_BYTES: u64 = 16 * INSN_BYTES;
 const PAGE_BYTES: u64 = 4096;
 const REGISTERS: usize = 32;
 /// The register for the selector of a message.
@@ -63,15 +65,16 @@ fn step(insn: u32, addr: u64) -> Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Goal {
     Function(u64),
-    /// Code that sets the selector and sends a message.
-    Message,
+    /// Code that the library needs a copy of: it sets the selector and sends a message, or it is the
+    /// stub of an optional function that does not exist.
+    Copy,
 }
 
 impl Goal {
     pub fn target(self) -> Option<u64> {
         match self {
             Self::Function(target) => Some(target),
-            Self::Message => None,
+            Self::Copy => None,
         }
     }
 }
@@ -80,6 +83,9 @@ impl Goal {
 pub(super) struct Outside {
     pub jumps: BTreeMap<u64, Goal>,
     pub addresses: BTreeSet<u64>,
+    pub called: BTreeSet<u64>,
+    /// Functions for lazily loaded libraries return the page of a pointer. The key is their end.
+    pub pages: BTreeMap<u64, (usize, u64)>,
 }
 
 fn words(bytes: &[u8], start: u64) -> impl Iterator<Item = (u64, u32)> {
@@ -99,7 +105,7 @@ impl Cache {
             }
             match self.follow(at)? {
                 Some(Goal::Function(target)) => at = target,
-                Some(Goal::Message) => return Ok(Some(Goal::Message)),
+                Some(Goal::Copy) => return Ok(Some(Goal::Copy)),
                 None => break,
             }
         }
@@ -121,10 +127,12 @@ impl Cache {
                     };
                 }
                 Step::Jump { returns: false, .. } if registers[SELECTOR].is_some() => {
-                    return Ok(Some(Goal::Message));
+                    return Ok(Some(Goal::Copy));
                 }
                 Step::Jump { target, returns: false } => return Ok(Some(Goal::Function(target))),
-                Step::JumpToRegister(from) => return Ok(registers[from].map(Goal::Function)),
+                Step::JumpToRegister(from) => {
+                    return Ok(Some(registers[from].map_or(Goal::Copy, Goal::Function)));
+                }
                 _ => return Ok(None),
             }
         }
@@ -160,11 +168,31 @@ impl Cache {
                         out.jumps.insert(target, goal);
                     }
                 }
+                Step::Jump { target, returns: true } => {
+                    out.called.insert(target);
+                    if let Some((&end, &(to, page))) = out.pages.range(target..).next()
+                        && end - target < MAX_HELPER_BYTES
+                    {
+                        registers[to] = Some(page);
+                    }
+                }
                 Step::Changes(to) => registers[to] = None,
                 _ => {}
             }
         }
         Ok(())
+    }
+}
+
+impl Outside {
+    pub(super) fn find_pages(&mut self, code: &[u8], start: u64) {
+        let next = words(code, start).skip(1);
+        self.pages.extend(words(code, start).zip(next).filter_map(
+            |((addr, insn), (end, next))| match step(insn, addr) {
+                Step::Page { to, addr } if next == RET => Some((end, (to, addr))),
+                _ => None,
+            },
+        ));
     }
 }
 

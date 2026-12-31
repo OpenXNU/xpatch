@@ -6,6 +6,7 @@ use crate::parse::MachoError;
 use object::LittleEndian as LE;
 use object::macho::{self, BindDylib, MachHeader64, SymtabCommand};
 use object::read::macho::{ExportData, MachHeader as _, Nlist as _};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -14,12 +15,39 @@ const PROTOCOL_PREFIXES: [&str; 2] = ["_OBJC_PROTOCOL_$_", "_PROTOCOL_"];
 /// Objects of C++ point behind the first two fields of a table.
 const VTABLE_PREFIX: &str = "_ZTV";
 const EXCEPTION_TABLE: &str = "objc_ehtype_vtable";
+/// The linker of the cache replaces the function in the descriptors of thread variables.
+const THREAD_VAR_FUNCTION: &str = "_tlv_bootstrap";
+const NEW_THREAD_VAR_FUNCTION: &str = "__tlv_get_addr";
+const DYLD_LIBRARY: &str = "/usr/lib/system/libdyld.dylib";
+const SEND_FUNCTION: &str = "objc_msgSend";
+/// These libraries contain copies of the function, so that all code is near one of them.
+const SEND_COPIES: &str = "/usr/lib/objc/libobjcMsgSend";
 const VTABLE_HEADER_BYTES: u64 = 16;
 
 /// What a library offers to others.
 pub(super) struct Library {
     exports: HashMap<String, Export>,
     linked: Vec<LinkedLibrary>,
+    names: OnceCell<HashMap<u64, String>>,
+}
+
+impl Library {
+    fn name_at(&self, addr: u64) -> Option<&str> {
+        let names = self.names.get_or_init(|| {
+            let mut names: HashMap<u64, String> = HashMap::new();
+            for (name, export) in &self.exports {
+                let Export::Here(addr) = export else {
+                    continue;
+                };
+                let known = names.entry(*addr).or_insert_with(|| name.clone());
+                if name < known {
+                    known.clone_from(name);
+                }
+            }
+            names
+        });
+        names.get(&addr).map(String::as_str)
+    }
 }
 
 enum Export {
@@ -28,6 +56,7 @@ enum Export {
     Other(usize, String),
 }
 
+#[derive(Clone)]
 pub(super) struct Import {
     pub name: String,
     pub library: BindDylib,
@@ -38,12 +67,13 @@ pub(super) struct Import {
 pub(super) struct Imports {
     places: BTreeMap<u64, Import>,
     pub optional: BTreeSet<String>,
+    libraries: Vec<LinkedLibrary>,
     /// The protocols of Objective-C that the library defines, by their name.
     pub protocols: BTreeMap<String, u64>,
 }
 
 impl Imports {
-    pub fn at(&self, addr: u64) -> Option<&Import> {
+    fn at(&self, addr: u64) -> Option<&Import> {
         self.places.get(&addr)
     }
 
@@ -95,7 +125,11 @@ impl Cache {
             };
             exports.insert(name, export);
         }
-        let library = Rc::new(Library { exports, linked: commands.linkage.libraries });
+        let library = Rc::new(Library {
+            exports,
+            linked: commands.linkage.libraries,
+            names: OnceCell::new(),
+        });
         self.libraries.borrow_mut().insert(name.to_string(), library.clone());
         Ok(library)
     }
@@ -135,7 +169,7 @@ impl Cache {
         linkedit: u64,
         libraries: &[LinkedLibrary],
     ) -> Result<Imports, MachoError> {
-        let mut out = Imports::default();
+        let mut out = Imports { libraries: libraries.to_vec(), ..Imports::default() };
         let Some(symtab) = symtab else {
             return Ok(out);
         };
@@ -159,6 +193,18 @@ impl Cache {
                 Some(library) => self.find_export(&library.name, &name, &mut BTreeSet::new())?,
                 None => self.find_anywhere(&name, libraries)?,
             };
+            if name == THREAD_VAR_FUNCTION {
+                let used = self.find_symbol(DYLD_LIBRARY, NEW_THREAD_VAR_FUNCTION)?;
+                let import = Import { name: name.clone(), library };
+                out.places.extend(used.map(|addr| (addr, import)));
+            }
+            if name == SEND_FUNCTION {
+                for copy in self.names().filter(|name| name.starts_with(SEND_COPIES)) {
+                    let addr = self.find_export(copy, &name, &mut BTreeSet::new())?;
+                    let import = Import { name: name.clone(), library };
+                    out.places.extend(addr.map(|addr| (addr, import)));
+                }
+            }
             match found {
                 Some(addr) => _ = out.places.insert(addr, Import { name, library }),
                 // Nothing can use it then.
@@ -166,6 +212,31 @@ impl Cache {
             }
         }
         Ok(out)
+    }
+
+    fn find_symbol(&self, library: &str, name: &str) -> Result<Option<u64>, MachoError> {
+        let bytes = self.header(library)?;
+        let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
+        let commands = parse_commands(header, bytes.as_slice(), |_| Ok(Vec::new()))?;
+        let Some(symtab) = commands.symtab else {
+            return Ok(None);
+        };
+        let table = symtab.symbols::<MachHeader64<LE>, _>(LE, self.part(commands.linkedit)?)?;
+        let found = table.iter().find(|symbol| {
+            symbol.name(LE, table.strings()).is_ok_and(|found| found == name.as_bytes())
+        });
+        Ok(found.map(|symbol| symbol.n_value(LE)))
+    }
+
+    /// Also finds functions and variables that lack an entry in the symbol table.
+    pub(super) fn import_at(&self, addr: u64, imports: &Imports) -> Option<Import> {
+        imports.places.get(&addr).cloned().or_else(|| {
+            imports.libraries.iter().zip(1..).find_map(|(linked, number)| {
+                let library = self.contains(&linked.name).then(|| self.library(&linked.name));
+                let name = library?.ok()?.name_at(addr)?.to_string();
+                Some(Import { name, library: BindDylib(number) })
+            })
+        })
     }
 
     fn find_anywhere(

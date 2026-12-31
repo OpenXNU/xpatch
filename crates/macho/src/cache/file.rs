@@ -246,4 +246,10 @@ impl Cache {
         let found = self.pointers(addr..addr + POINTER_BYTES)?;
         Ok(found.first().map(|&(_, target)| target))
     }
+
+    /// Pointers to optional functions and variables that do not exist.
+    pub(super) fn is_null(&self, addr: u64) -> Result<bool, MachoError> {
+        let is_aligned = addr.is_multiple_of(POINTER_BYTES);
+        Ok(is_aligned && self.read(addr, POINTER_BYTES)?.iter().all(|&byte| byte == 0))
+    }
 }

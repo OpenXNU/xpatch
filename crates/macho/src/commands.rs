@@ -1,6 +1,6 @@
 use crate::lazy::{self, LC_LAZY_LOAD_DYLIB_INFO, LazyLibrary};
 use crate::linkage::{FileKind, Linkage};
-use crate::parse::{MAIN, MachoError, Section, Segment, find_text};
+use crate::parse::{MAIN, MachoError, Section, Segment};
 use crate::symbols;
 use object::macho::{
     self, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64, Section64,
@@ -46,9 +46,9 @@ impl Commands<'_> {
     }
 
     pub fn functions<'d>(&self, data: impl ReadRef<'d>) -> Result<Vec<u64>, MachoError> {
-        let text = find_text(&self.sections)?;
         let starts = self.func_starts;
-        let mut functions = symbols::parse_function_starts(data, starts, self.text_base, text)?;
+        let mut functions =
+            symbols::parse_function_starts(data, starts, self.text_base, &self.sections)?;
         functions.extend(selector_stubs(&self.sections));
         functions.extend(symbols::lazy_functions(data, self.symtab, &self.sections)?);
         functions.sort_unstable();

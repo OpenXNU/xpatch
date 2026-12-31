@@ -1,4 +1,4 @@
-use crate::{Image, MachoError, Segment};
+use crate::{Image, MachoError, Section, Segment};
 
 impl Image {
     #[must_use]
@@ -8,12 +8,18 @@ impl Image {
 
     #[must_use]
     pub fn in_text(&self, addr: u64) -> bool {
-        (self.text_addr..self.text_addr + self.text_size).contains(&addr)
+        let mut code = self.sections.iter().filter(|section| section.has_functions());
+        code.any(|section| (section.addr..section.addr + section.size).contains(&addr))
     }
 
     #[must_use]
     pub fn segment_at(&self, addr: u64) -> Option<&Segment> {
         self.segments.iter().find(|seg| (seg.vmaddr..seg.vmaddr + seg.vmsize).contains(&addr))
+    }
+
+    #[must_use]
+    pub fn section_at(&self, addr: u64) -> Option<&Section> {
+        self.sections.iter().find(|s| (s.addr..s.addr + s.size).contains(&addr))
     }
 
     pub fn read_vm(&self, addr: u64, len: usize) -> Result<&[u8], MachoError> {
