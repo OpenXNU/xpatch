@@ -21,5 +21,5 @@ mod typed_sends;
 mod undeclared;
 
 pub use data::IMAGE_SECTION;
-pub use module::{Callable, LiftOutput, emit_module};
+pub use module::{Callable, CodeOptions, LiftOutput, emit_module};
 pub use undeclared::Undeclared;

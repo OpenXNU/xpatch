@@ -30,6 +30,7 @@ pub struct ModuleCtx<'a> {
     pub convention: Convention,
     pub swift_results: &'a BTreeMap<u64, RegSet>,
     pub strict_fp: BTreeSet<u64>,
+    pub whole_vectors: bool,
 }
 
 pub fn emit_direct_fn(

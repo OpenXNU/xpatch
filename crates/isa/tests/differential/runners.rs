@@ -101,24 +101,30 @@ pub fn build_x64_runner(tmp: &Path, cases: &[InstCase]) -> PathBuf {
     let mut ir = IrBuilder::new();
     ir.raw_line(INTRINSIC_DECLS);
     for (i, tc) in cases.iter().enumerate() {
-        emit_lifted_case(&mut ir, i, tc);
+        for (name, whole_vectors) in [("case", false), ("whole", true)] {
+            ir.whole_vectors = whole_vectors;
+            emit_lifted_case(&mut ir, &format!("{name}_{i}"), tc);
+        }
     }
     let (ll, drv, bin) = (tmp.join("cases.ll"), tmp.join("drv.c"), tmp.join("x64_runner"));
     fs::write(&ll, ir.finish()).unwrap();
 
-    let mut c = String::from("#include <stdint.h>\n#include <stdio.h>\n");
+    let mut c = String::from("#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n");
     for i in 0..cases.len() {
-        let _ = writeln!(c, "void case_{i}(void *);");
+        let _ = writeln!(c, "void case_{i}(void *), whole_{i}(void *);");
     }
-    c.push_str("typedef void (*fn_t)(void *);\nstatic fn_t tbl[] = {");
+    c.push_str("typedef void (*fn_t)(void *);\nstatic fn_t tbl[][2] = {");
     for i in 0..cases.len() {
-        let _ = write!(c, "case_{i},");
+        let _ = write!(c, "{{case_{i}, whole_{i}}},");
     }
     c.push_str(
-        "};\nint main(void) { _Alignas(16) uint8_t buf[208];\n\
+        "};\nint main(void) { _Alignas(16) uint8_t buf[208]; uint8_t in[208], out[208];\n\
          while (fread(buf, 1, 208, stdin) == 208) {\n\
            uint64_t idx = 0; for (int k = 7; k >= 0; k--) idx = (idx << 8) | buf[k];\n\
-           tbl[idx](buf + 8); fwrite(buf + 8, 1, 200, stdout);\n\
+           memcpy(in, buf, 208); tbl[idx][0](buf + 8); memcpy(out, buf, 208);\n\
+           memcpy(buf, in, 208); tbl[idx][1](buf + 8);\n\
+           if (memcmp(out, buf, 208)) { fprintf(stderr, \"case %d\\n\", (int)idx); return 1; }\n\
+           fwrite(buf + 8, 1, 200, stdout);\n\
          } return 0; }\n",
     );
     fs::write(&drv, c).unwrap();
@@ -131,12 +137,12 @@ pub fn build_x64_runner(tmp: &Path, cases: &[InstCase]) -> PathBuf {
     bin
 }
 
-fn emit_lifted_case(ir: &mut IrBuilder, idx: usize, tc: &InstCase) {
+fn emit_lifted_case(ir: &mut IrBuilder, function: &str, tc: &InstCase) {
     let decoded = tc.words.iter().filter_map(|&word| isa::decode(0, word).ok());
     let strict_fp = decoded.into_iter().any(isa::uses_fp_environment);
     let strict = if strict_fp { " strictfp" } else { "" };
     ir.strict_fp = strict_fp;
-    ir.raw_line(&format!("define void @case_{idx}(ptr %s){strict} {{"));
+    ir.raw_line(&format!("define void @{function}(ptr %s){strict} {{"));
     ir.label("entry");
     emit_case_prologue(ir);
     ir.br(Label(0));

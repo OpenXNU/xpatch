@@ -89,6 +89,9 @@ impl IrBuilder {
     /// again.
     pub fn load_slot(&mut self, slot: impl Into<Slot>) -> Val {
         let slot = slot.into();
+        if self.whole_vectors && slot.ty() == IrType::V128 {
+            return self.load_whole_slot(slot);
+        }
         if let Some(cell) = self.registers.get(slot, Part::Whole) {
             return cell.val;
         }
@@ -135,7 +138,8 @@ impl IrBuilder {
     }
 
     pub fn store_slot(&mut self, slot: impl Into<Slot>, val: impl Into<Val>) {
-        self.change(slot.into(), val.into(), State::Changed);
+        let state = if self.whole_vectors { State::ChangedAtOnce } else { State::Changed };
+        self.change(slot.into(), val.into(), state);
     }
 
     pub fn store_whole_slot(&mut self, slot: impl Into<Slot>, val: Val) {
@@ -168,7 +172,7 @@ impl IrBuilder {
         let slot = slot.into();
         self.forget_halves(slot);
         self.registers.forget(slot, Part::Whole);
-        if slot.ty() != IrType::V128 {
+        if slot.ty() != IrType::V128 || self.whole_vectors {
             self.store_to(slot, expr);
             return;
         }
@@ -189,7 +193,7 @@ impl IrBuilder {
     pub fn alloca_empty_slot(&mut self, slot: impl Into<Slot>) {
         let slot = slot.into();
         self.declare_slot(slot);
-        if slot.ty() == IrType::V128 {
+        if slot.ty() == IrType::V128 && !self.whole_vectors {
             for half in [Half::Low, Half::High] {
                 self.store(IrType::I64, 0, half_address(slot, half));
             }
@@ -318,6 +322,20 @@ mod tests {
         let text = ir.finish();
         assert!(text.contains("store i64 7, ptr %v0.h\n  %t1 = load <2 x i64>, ptr %v0\n"));
         assert!(text.ends_with("store i64 %t3, ptr %v0.h\n"), "{text}");
+    }
+
+    #[test]
+    fn whole_vectors_are_not_split() {
+        let v0 = VecReg::from_bits(0);
+        let mut ir = IrBuilder::new();
+        ir.whole_vectors = true;
+        let old = ir.load_slot(v0);
+        ir.store_slot(v0, old);
+        ir.store_registers();
+        ir.store_slot_expr(v0, "%p");
+        let text = "  %t0 = load <2 x i64>, ptr %v0\n  store <2 x i64> %t0, ptr %v0\n  \
+                    store <2 x i64> %p, ptr %v0\n";
+        assert_eq!(ir.finish(), text);
     }
 
     #[test]

@@ -7,10 +7,10 @@ use crate::match_patch::{self, Prepared};
 use crate::method_types::TypeSources;
 use crate::split::split;
 use crate::stored::StoredFunctions;
-use crate::toolchain::{self, Lto};
+use crate::toolchain::{self, Lto, MAX_OPT_LEVEL};
 use crate::unsupported;
 use anyhow::{Context, Result, bail};
-use lift::{LiftOutput, Undeclared};
+use lift::{CodeOptions, LiftOutput, Undeclared};
 use macho::Image;
 use patch::{Compiler, GlueRequest};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +73,7 @@ fn translate(
     libraries: &Libraries,
     library: &Path,
     types: &TypeSources,
-    cpu_attributes: &str,
+    options: CodeOptions<'_>,
     trap_unsupported: bool,
     change_image: impl FnOnce(&mut Image) -> Result<()>,
 ) -> Result<Translated> {
@@ -94,7 +94,7 @@ fn translate(
         callable,
         &prep.patches,
         &prep.abis,
-        cpu_attributes,
+        options,
         &mut |text| functions.add(text),
     )?;
     unsupported::check_functions(&lifted.trapped, trap_unsupported)?;
@@ -159,7 +159,8 @@ pub fn cmd_ir(
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, None)?;
-    let translated = translate(&compiler, libraries, library, types, &cpu, false, |_| Ok(()))?;
+    let options = CodeOptions { cpu_attributes: &cpu, whole_vectors: false };
+    let translated = translate(&compiler, libraries, library, types, options, false, |_| Ok(()))?;
     let (_, functions) = translated.functions.finish()?;
     write_module(out, &translated.lifted.ir, &functions)?;
     if let Some(path) = glue_out {
@@ -260,12 +261,13 @@ pub fn cmd_build(
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, opts.cpu.as_deref())?;
+    let whole_vectors = opts.opt_level < MAX_OPT_LEVEL;
     let Translated { mut prep, lifted, functions, glue, entries } = translate(
         &compiler,
         libraries,
         library,
         &opts.types,
-        &cpu,
+        CodeOptions { cpu_attributes: &cpu, whole_vectors },
         opts.trap_unsupported,
         |image| {
             check_fma(image, opts.cpu.as_deref())?;

@@ -58,6 +58,13 @@ pub struct Callable<'a> {
     pub guessed: &'a BTreeMap<u64, String>,
 }
 
+#[derive(Clone, Copy)]
+pub struct CodeOptions<'a> {
+    pub cpu_attributes: &'a str,
+    /// Makes the build faster, and code that only uses the lower halves of vectors slower.
+    pub whole_vectors: bool,
+}
+
 /// Gives each function to `store`, because together they can be larger than the memory. The output
 /// has the rest of the module.
 pub fn emit_module(
@@ -66,7 +73,7 @@ pub fn emit_module(
     callable: Callable<'_>,
     patches: &BTreeMap<String, PatchSpec>,
     abis: &ResolvedAbis,
-    cpu_attributes: &str,
+    options: CodeOptions<'_>,
     store: &mut dyn FnMut(&str) -> io::Result<()>,
 ) -> Result<LiftOutput, LiftError> {
     let Callable { exports: places, unexported, .. } = callable;
@@ -92,7 +99,7 @@ pub fn emit_module(
     let lost = addresses.lost.iter();
     trapped.extend(lost.map(|addr| format!("{addr:#x}: pointer into the middle of a function")));
 
-    let mut ir = emit_header(cpu_attributes);
+    let mut ir = emit_header(options.cpu_attributes);
     let results = program.funcs.values().map(|plan| plan.live_out);
     let results = results.chain(abis.funcs.values().map(|abi| abi.layout.ret_regs));
     let results = results.chain(native_layouts.values().map(|(_, layout)| layout.ret_regs));
@@ -112,6 +119,7 @@ pub fn emit_module(
         convention,
         swift_results: &swift.results,
         strict_fp: strict_functions(image, decoded),
+        whole_vectors: options.whole_vectors,
     };
     emit_functions(&mut ir, decoded, places, patches, &ctx, store)?;
     let mut export_bridges = emit_exports(&mut ir, places, patches, &ctx);
@@ -283,6 +291,7 @@ fn emit_functions(
         decoded.iter().filter(|(start, _)| replaced.get(start) != Some(&false)).collect();
     let emit = |&(&start, f): &(&u64, &DecodedFn)| {
         let mut ir = IrBuilder::new();
+        ir.whole_vectors = ctx.whole_vectors;
         func::emit_direct_fn(&mut ir, f, &ctx.plan.funcs[&start], ctx)?;
         Ok((start, ir.finish()))
     };

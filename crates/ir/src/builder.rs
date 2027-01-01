@@ -20,6 +20,8 @@ pub struct IrBuilder {
     pub unwind_to: Option<String>,
     /// The function uses the rounding mode or the exception flags.
     pub strict_fp: bool,
+    /// Loads and stores vectors at once. The text is shorter, but scalar code can be slower.
+    pub whole_vectors: bool,
     pub(crate) registers: Registers,
     pub(crate) used_flags: Vec<Flag>,
 }
