@@ -7,6 +7,7 @@ mod code;
 mod exports;
 mod file;
 mod objc;
+mod resolvers;
 mod thread_vars;
 mod translated;
 mod variants;
@@ -38,7 +39,9 @@ impl Image {
         let linkedit = commands.linkedit;
         let data = cache.part(linkedit)?;
         let mut functions = commands.functions(data)?;
-        let exports = commands.regular_exports(data)?;
+        let mut exports = commands.regular_exports(data)?;
+        let resolved = symbols::with_resolvers(commands.exports(data)?, commands.text_base)?;
+        exports.extend(cache.resolved_exports(resolved, &functions)?);
         let weak_exports = symbols::weak_exports(commands.exports(data)?)?;
         let reexports = symbols::reexports(commands.exports(data)?)?;
         let local_names = symbols::local_functions(data, commands.symtab)?;
@@ -47,8 +50,10 @@ impl Image {
         imports.protocols.extend(cache.listed_protocols(&commands)?);
         let mut outside = cache.outside(&commands, &imports)?;
         outside.addresses.extend(cache.swift_references(&commands, &exports, &functions)?);
-        let objc = cache.restore_objc(&commands)?;
+        let mut objc = cache.restore_objc(&commands)?;
         objc.write(&mut commands);
+        let resolved = cache.resolved_pointers(&commands)?;
+        objc.pointers.extend(resolved.into_iter().map(|(slot, target)| (slot, Some(target))));
         outside.addresses.extend(&objc.strings);
         let (stubs, own_stubs) = outside.stubs(cache, &imports, &exports);
         let exceptions = Tables::new(&commands.segments, commands.text_base, |slot| {

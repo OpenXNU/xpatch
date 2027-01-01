@@ -117,6 +117,21 @@ pub(crate) fn regular_exports(
     Ok(out)
 }
 
+/// The stubs of functions that have several variants.
+pub(crate) fn with_resolvers(
+    symbols: Option<ExportsTrieIterator<'_>>,
+    text_base: u64,
+) -> Result<Vec<(String, u64)>, MachoError> {
+    let mut out = Vec::new();
+    for sym in symbols.into_iter().flatten() {
+        let sym = sym?;
+        if let ExportData::StubAndResolver { stub_address, .. } = *sym.data() {
+            out.push((symbol_name(sym.name())?, text_base + stub_address));
+        }
+    }
+    Ok(out)
+}
+
 /// The names of closures, and of functions that call the methods of a type for a protocol. They
 /// are not exported.
 pub(crate) fn local_functions<'a>(

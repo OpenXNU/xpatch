@@ -3,12 +3,12 @@ use super::file::Cache;
 use crate::parse::{MachoError, Section};
 use std::collections::{BTreeMap, BTreeSet};
 
-const INSN_BYTES: u64 = 4;
+pub(super) const INSN_BYTES: u64 = 4;
 const PACIBSP: [u8; 4] = 0xd503_237f_u32.to_le_bytes();
 const RET: u32 = 0xd65f_03c0;
 const MAX_HELPER_BYTES: u64 = 16 * INSN_BYTES;
 const PAGE_BYTES: u64 = 4096;
-const REGISTERS: usize = 32;
+pub(super) const REGISTERS: usize = 32;
 /// The register for the selector of a message.
 const SELECTOR: usize = 1;
 /// The longest ones load a pointer and jump to it.
@@ -17,7 +17,7 @@ const MAX_STUB_DEPTH: u32 = 4;
 
 /// The part of an instruction that matters for addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
+pub(super) enum Step {
     Page { to: usize, addr: u64 },
     Add { to: usize, from: usize, offset: u64 },
     Load { to: usize, from: usize, offset: u64 },
@@ -32,11 +32,11 @@ fn sign_extend(value: u32, bits: u32) -> i64 {
     i64::from((value << shift).cast_signed() >> shift)
 }
 
-fn register(insn: u32, shift: u32) -> usize {
+pub(super) fn register(insn: u32, shift: u32) -> usize {
     (insn >> shift) as usize % REGISTERS
 }
 
-fn step(insn: u32, addr: u64) -> Step {
+pub(super) fn step(insn: u32, addr: u64) -> Step {
     let (to, from) = (register(insn, 0), register(insn, 5));
     let imm12 = u64::from(insn >> 10 & 0xfff);
     if insn & 0x9f00_0000 == 0x9000_0000 {
@@ -105,7 +105,7 @@ pub(crate) fn words(bytes: &[u8], start: u64) -> impl Iterator<Item = (u64, u32)
 }
 
 impl Cache {
-    fn goal(
+    pub(super) fn goal(
         &self,
         mut at: u64,
         functions: &impl Fn(u64) -> bool,
@@ -117,7 +117,10 @@ impl Cache {
             match self.follow(at)? {
                 Some(Goal::Function(target)) => at = target,
                 Some(Goal::Copy) => return Ok(Some(Goal::Copy)),
-                None => break,
+                None => match self.resolve(at)? {
+                    Some(target) => at = target,
+                    None => break,
+                },
             }
         }
         Ok(None)
