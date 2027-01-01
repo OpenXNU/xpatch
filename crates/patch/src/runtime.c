@@ -44,17 +44,19 @@ static int xp_call_other_file(struct xpatch_cpu *cpu, uintptr_t function) {
 	return 1;
 }
 
+static int xp_call_translated(struct xpatch_cpu *cpu, uintptr_t function) {
+	uintptr_t offset = function - (uintptr_t)__xpatch_entries;
+	if (offset >= ENTRY_COUNT * ENTRY_BYTES) return xp_call_other_file(cpu, function);
+	__xpatch_cpu_functions[offset / ENTRY_BYTES](cpu);
+	return 1;
+}
+
 /* Translated functions get all registers. Nothing is known about the arguments of a native
  * function, so it gets every register that could hold one, and the first stack arguments. */
 void __xpatch_call(struct xpatch_cpu *cpu, uintptr_t function) {
-	uintptr_t offset = function - (uintptr_t)__xpatch_entries;
-	if (offset < ENTRY_COUNT * ENTRY_BYTES) {
-		__xpatch_cpu_functions[offset / ENTRY_BYTES](cpu);
-		return;
-	}
 	if (function - (uintptr_t)__xpatch_text < TEXT_BYTES)
 		__builtin_trap();
-	if (xp_call_other_file(cpu, function)) return;
+	if (xp_call_translated(cpu, function)) return;
 #ifdef POINTER_TYPES
 	if (xp_call_typed(cpu, function)) return;
 #endif

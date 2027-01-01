@@ -114,6 +114,7 @@ fn translate(
         text_bytes: prep.image.text_size,
         typed_sends: lifted.typed_sends,
         has_send_variants: !prep.image.objc.send_variants.is_empty(),
+        has_translated_macos: libraries.has_translated_macos(),
         has_swift: prep.image.has_swift(),
         lazy_libraries: &prep.image.lazy_libraries,
         uses_fenv: prep.image.imports().iter().any(|name| patch::is_fenv(name)),

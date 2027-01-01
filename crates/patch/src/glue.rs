@@ -5,7 +5,7 @@ use crate::copy::{Direction, emit_copy, emit_store};
 use crate::cpu::{CPU_BYTES, VEC_OFFSET, cpu_offset, native_symbol, translated_symbol};
 use crate::declaration::{param_type, return_type};
 use crate::function_types::{TYPE_PREFIX, type_name};
-use crate::messages::{FORMAT_METHODS_C, STRUCT_SEND};
+use crate::messages::{FORMAT_METHODS_C, STRUCT_SEND, TRANSLATED_SENDS_C};
 use crate::runtime::{Entry, emit_runtime};
 use crate::variadic::{
     FORMAT_OBJECT, FORMAT_OBJECTS_C, VARIADIC_C, Variadic, emit_direct_args, emit_format,
@@ -42,6 +42,8 @@ pub struct GlueRequest<'a> {
     pub text_bytes: u64,
     pub typed_sends: usize,
     pub has_send_variants: bool,
+    /// Messages can go to methods in the translated libraries of macOS.
+    pub has_translated_macos: bool,
     pub has_swift: bool,
     pub uses_fenv: bool,
     pub lazy_libraries: &'a [LazyLibrary],
@@ -79,6 +81,14 @@ pub fn emit_glue_c(req: &GlueRequest<'_>) -> String {
     if req.natives.iter().any(|name| is_format_method(&name)) {
         out.push_str(FORMAT_METHODS_C);
     }
+    let passes_registers = |name: &String| {
+        let abi = &req.abis.funcs[name];
+        let is_send = req.has_translated_macos && abi.send.is_some();
+        is_send && !abi.is_simple() && !is_format_method(&name)
+    };
+    if req.natives.iter().any(passes_registers) {
+        out.push_str(TRANSLATED_SENDS_C);
+    }
     emit_function_types(&mut out, req);
     emit_exports(&mut out, req);
     for name in req.natives {
@@ -97,7 +107,12 @@ pub fn emit_glue_c(req: &GlueRequest<'_>) -> String {
             target: send.as_deref().unwrap_or(name),
             abi,
         };
-        emit_to_native(&mut out, &bridge, "");
+        let symbol = abi.send.filter(|_| passes_registers(name));
+        let start = symbol.map(|symbol| {
+            let is_super = u8::from(symbol.starts_with(Send::ToSuper.symbol()));
+            format!("\tif (xp_send_registers(cpu, {is_super})) return;\n")
+        });
+        emit_to_native(&mut out, &bridge, "", &start.unwrap_or_default());
     }
     out
 }
@@ -138,7 +153,7 @@ fn emit_function_types(out: &mut String, req: &GlueRequest<'_>) {
             target: &format!("((__typeof__(&{function}))function)"),
             abi,
         };
-        emit_to_native(out, &call, ", uintptr_t function");
+        emit_to_native(out, &call, ", uintptr_t function", "");
         let enter = Bridge {
             name: &format!("xp_enter_type_{index}"),
             target: "__xpatch_cpu_functions[entry]",
@@ -226,9 +241,10 @@ fn emit_param_to_cpu(
     }
 }
 
-fn emit_to_native(out: &mut String, bridge: &Bridge<'_>, more_params: &str) {
+fn emit_to_native(out: &mut String, bridge: &Bridge<'_>, more_params: &str, start: &str) {
     let Bridge { function, qualifiers, name, target, abi } = *bridge;
     let _ = writeln!(out, "{qualifiers} void {name}(struct xpatch_cpu *cpu{more_params}) {{");
+    out.push_str(start);
     let types: Vec<String> =
         (0..abi.layout.params.len()).map(|i| param_type(function, i)).collect();
     for (i, param) in abi.layout.params.iter().enumerate() {

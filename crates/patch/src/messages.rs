@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 const MESSAGE_ANNOTATION: &str = "\"xpatch message ";
 pub(crate) const FORMAT_METHODS_C: &str = include_str!("format_methods.c");
+pub(crate) const TRANSLATED_SENDS_C: &str = include_str!("translated_sends.c");
 const FUNCTION_PREFIX: &str = "xpatch_method_";
 pub(crate) const STRUCT_SEND: &str = "objc_msgSend_stret";
 const LONG_DOUBLE: &str = "x86_fp80";
