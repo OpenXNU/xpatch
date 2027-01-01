@@ -47,7 +47,8 @@ pub const MANGLED_PREFIX: &str = "$s";
 const ASYNC_TYPES: [&str; 2] = ["YaF", "YaKF"];
 /// Functions that call a method which later versions can move.
 const DISPATCH_SUFFIX: &str = "Tj";
-const ASYNC_RUNTIME: [&str; 6] = [
+const ASYNC_RUNTIME: [&str; 7] = [
+    "swift_distributed_execute_target",
     "swift_task_switch",
     "swift_task_future_wait",
     "swift_asyncLet_get",

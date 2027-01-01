@@ -26,7 +26,8 @@ pub fn emit_exports(
     let mut out = Vec::new();
     for (name, start) in &image.exports {
         // Only other Swift code calls these, and it knows their registers.
-        let is_swift = name.starts_with(MANGLED_PREFIX);
+        let is_async = ctx.plan.funcs.get(start).is_some_and(|plan| plan.async_abi.is_some());
+        let is_swift = name.starts_with(MANGLED_PREFIX) || is_async;
         if !image.is_function(*start) || image.is_main(name) || is_swift {
             continue;
         }
