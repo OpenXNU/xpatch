@@ -9,6 +9,7 @@ pub(crate) const CLASS_SECTIONS: [&str; 2] = ["__objc_classlist", "__objc_nlclsl
 pub(crate) const CATEGORY_SECTIONS: [&str; 3] =
     ["__objc_catlist", "__objc_nlcatlist", "__objc_catlist2"];
 pub(crate) const PROTOCOL_SECTION: &str = "__objc_protolist";
+pub(crate) const METHOD_SECTION: &str = "__objc_methlist";
 
 pub(crate) mod class {
     pub const METACLASS: u64 = 0;
@@ -32,6 +33,9 @@ pub(crate) mod protocol {
     pub const METHODS: [u64; 4] = [24, 32, 40, 48];
 }
 pub(crate) mod method_list {
+    use super::{MachoError, RELATIVE_BYTES};
+    use std::ops::Range;
+
     pub const COUNT: u64 = 4;
     pub const HEADER_BYTES: u64 = 8;
     /// The list has 32-bit offsets instead of pointers.
@@ -43,6 +47,24 @@ pub(crate) mod method_list {
     pub const SHARED_SELECTORS: u32 = 1 << 30;
     /// The same for the types.
     pub const SHARED_TYPES: u32 = 1 << 29;
+
+    /// Finds the lists in a section, which has nothing else.
+    pub fn find_all(
+        addresses: Range<u64>,
+        word: impl Fn(u64) -> Result<u32, MachoError>,
+    ) -> Result<Vec<u64>, MachoError> {
+        let (mut lists, mut addr) = (Vec::new(), addresses.start);
+        while addr + HEADER_BYTES <= addresses.end {
+            let entry_bytes = u64::from(word(addr)? & ENTRY_BYTES_MASK);
+            if entry_bytes == 0 {
+                addr += RELATIVE_BYTES;
+                continue;
+            }
+            lists.push(addr);
+            addr += HEADER_BYTES + u64::from(word(addr + COUNT)?) * entry_bytes;
+        }
+        Ok(lists)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,6 +177,14 @@ impl ObjC {
         for slot in listed(&[PROTOCOL_SECTION]) {
             reader.protocol(slot)?;
         }
+        for section in sections.iter().filter(|section| section.sectname == METHOD_SECTION) {
+            let word = |addr| reader.bytes(addr).map(u32::from_le_bytes);
+            for list in method_list::find_all(section.addr..section.addr + section.size, word)? {
+                if reader.seen.insert(list) {
+                    reader.method_list(list)?;
+                }
+            }
+        }
         Ok(reader.out)
     }
 }
@@ -212,9 +242,10 @@ impl Reader<'_> {
     }
 
     fn methods(&mut self, slot: u64) -> Result<(), MachoError> {
-        let Some(list) = self.follow(slot) else {
-            return Ok(());
-        };
+        self.follow(slot).map_or(Ok(()), |list| self.method_list(list))
+    }
+
+    fn method_list(&mut self, list: u64) -> Result<(), MachoError> {
         let flags = u32::from_le_bytes(self.bytes(list)?);
         let count = u32::from_le_bytes(self.bytes(list + method_list::COUNT)?);
         let is_relative = flags & method_list::RELATIVE != 0;
@@ -276,5 +307,20 @@ impl Reader<'_> {
             .find(|segment| (segment.vmaddr..segment.vmaddr + segment.vmsize).contains(&addr))
             .and_then(|segment| segment.content.get(usize::try_from(addr - segment.vmaddr).ok()?..))
             .ok_or_else(|| MachoError::invalid("Objective-C data outside the segments"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MachoError, method_list};
+
+    #[test]
+    fn finds_method_lists_between_padding() {
+        let words = [0x8000_000c, 1, 10, 20, 30, 0, 24, 0];
+        let word = |addr: u64| {
+            let word = words.get(usize::try_from(addr / 4).unwrap()).copied();
+            word.ok_or_else(|| MachoError::invalid("outside of the section"))
+        };
+        assert_eq!(method_list::find_all(0..32, word).unwrap(), [0, 24]);
     }
 }

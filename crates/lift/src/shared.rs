@@ -4,7 +4,7 @@ use crate::addresses::external_symbol;
 use crate::func::ModuleCtx;
 use crate::pointer_calls::emit_shared_import;
 use ir::IrBuilder;
-use macho::Image;
+use macho::{Image, MANGLED_PREFIX};
 use patch::{Entry, native_symbol, shared_symbol, translated_symbol};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +25,9 @@ pub fn emit_exports(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for (name, start) in &image.exports {
-        if !image.is_function(*start) || image.is_main(name) || image.is_swift_function(name) {
+        // Only other Swift code calls these, and it knows their registers.
+        let is_swift = name.starts_with(MANGLED_PREFIX);
+        if !image.is_function(*start) || image.is_main(name) || is_swift {
             continue;
         }
         let function = match (ctx.native_layouts.get(start), ctx.addresses.entry_index(*start)) {

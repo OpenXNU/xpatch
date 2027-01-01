@@ -89,6 +89,14 @@ pub(super) struct Outside {
     pub pages: BTreeMap<u64, (usize, u64)>,
 }
 
+/// The targets of all calls and jumps.
+pub(crate) fn jump_targets(code: &[u8], start: u64) -> impl Iterator<Item = u64> {
+    words(code, start).filter_map(|(addr, insn)| match step(insn, addr) {
+        Step::Jump { target, .. } => Some(target),
+        _ => None,
+    })
+}
+
 fn words(bytes: &[u8], start: u64) -> impl Iterator<Item = (u64, u32)> {
     let words = bytes.as_chunks().0.iter().map(|&word| u32::from_le_bytes(word));
     (start..).step_by(INSN_BYTES as usize).zip(words)
@@ -122,8 +130,9 @@ impl Cache {
                     registers[to] = registers[from].map(|base| base + offset);
                 }
                 Step::Load { to, from, offset } => {
-                    registers[to] = match registers[from] {
-                        Some(base) => self.pointer(base + offset)?,
+                    let slot = registers[from].map(|base| base + offset);
+                    registers[to] = match slot.filter(|slot| !self.has_variants(*slot)) {
+                        Some(slot) => self.pointer(slot)?,
                         None => None,
                     };
                 }

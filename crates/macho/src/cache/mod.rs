@@ -9,7 +9,9 @@ mod file;
 mod objc;
 mod thread_vars;
 mod translated;
+mod variants;
 
+pub(crate) use code::jump_targets;
 pub use file::Cache;
 
 use crate::Image;

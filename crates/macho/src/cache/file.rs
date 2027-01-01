@@ -33,6 +33,8 @@ pub struct Cache {
     pub(super) libraries: RefCell<BTreeMap<String, Rc<Library>>>,
     /// The segments of all libraries.
     areas: OnceCell<Vec<Range<u64>>>,
+    /// Pointers to functions with variants, and the function to use.
+    pub(super) variants: BTreeMap<u64, u64>,
 }
 
 struct Mapping {
@@ -105,6 +107,7 @@ impl Cache {
             mappings: Vec::new(),
             images,
             selectors: 0,
+            variants: BTreeMap::new(),
             libraries: RefCell::default(),
             areas: OnceCell::new(),
         };
@@ -115,6 +118,7 @@ impl Cache {
         cache.mappings.sort_by_key(|mapping| mapping.addrs.start);
         // All offsets in this data start at the first mapping.
         let start = cache.mappings.first().map_or(0, |mapping| mapping.addrs.start);
+        cache.variants = cache.read_variants(start)?;
         let offset = cache.read(start + objc + FIRST_SELECTOR, POINTER_BYTES)?;
         cache.selectors =
             start + offset.first_chunk().map_or(0, |&bytes| u64::from_le_bytes(bytes));
@@ -259,12 +263,14 @@ impl Cache {
 
     pub(super) fn pointer(&self, addr: u64) -> Result<Option<u64>, MachoError> {
         let found = self.pointers(addr..addr + POINTER_BYTES)?;
-        Ok(found.first().map(|&(_, target)| target))
+        let found = found.iter().find(|&&(at, _)| at == addr).map(|&(_, target)| target);
+        Ok(found.or_else(|| self.variants.get(&addr).copied()))
     }
 
     /// Pointers to optional functions and variables that do not exist.
     pub(super) fn is_null(&self, addr: u64) -> Result<bool, MachoError> {
         let is_aligned = addr.is_multiple_of(POINTER_BYTES);
-        Ok(is_aligned && self.read(addr, POINTER_BYTES)?.iter().all(|&byte| byte == 0))
+        let has_target = !is_aligned || self.has_variants(addr);
+        Ok(!has_target && self.read(addr, POINTER_BYTES)?.iter().all(|&byte| byte == 0))
     }
 }

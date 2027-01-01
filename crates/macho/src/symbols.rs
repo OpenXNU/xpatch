@@ -1,3 +1,4 @@
+use crate::cache::jump_targets;
 use crate::commands::SELECTOR_STUBS;
 use crate::fixups::symbol_name;
 use crate::parse::{MachoError, Section};
@@ -6,7 +7,7 @@ use object::LittleEndian;
 use object::ReadRef;
 use object::macho::{
     self, BindDylib, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64,
-    SymtabCommand,
+    S_ATTR_PURE_INSTRUCTIONS, SymtabCommand,
 };
 use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,17 +140,28 @@ pub(crate) fn local_functions<'a>(
     Ok(out)
 }
 
-/// Functions that the linker adds for lazily loaded libraries are only in the symbol table.
+/// Functions that the linker adds for lazily loaded libraries are only in the symbol table, which
+/// can be incomplete.
 pub(crate) fn lazy_functions<'a>(
     data: impl ReadRef<'a>,
     symtab: Option<&SymtabCommand<LittleEndian>>,
     sections: &[Section],
 ) -> Result<BTreeSet<u64>, MachoError> {
-    let Some(symtab) = symtab else {
+    if !sections.iter().any(|section| LAZY_SECTIONS.contains(&section.sectname.as_str())) {
         return Ok(BTreeSet::new());
-    };
-    let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data)?;
-    let addrs = table.iter().map(|symbol| symbol.n_value(LittleEndian)).collect();
+    }
+    let mut addrs = BTreeSet::new();
+    if let Some(symtab) = symtab {
+        let table = symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data)?;
+        addrs.extend(table.iter().map(|symbol| symbol.n_value(LittleEndian)));
+    }
+    for section in sections.iter().filter(|section| {
+        section.flags & S_ATTR_PURE_INSTRUCTIONS.0 != 0 && !is_made_by_linker(&section.sectname)
+    }) {
+        let code = data.read_bytes_at(section.offset.into(), section.size);
+        let code = code.map_err(|()| MachoError::invalid("section extends past end of file"))?;
+        addrs.extend(jump_targets(code, section.addr));
+    }
     Ok(in_lazy_sections(sections, &addrs).collect())
 }
 

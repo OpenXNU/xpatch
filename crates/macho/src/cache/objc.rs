@@ -3,8 +3,8 @@
 use super::file::Cache;
 use crate::commands::Commands;
 use crate::objc::{
-    CATEGORY_SECTIONS, CLASS_SECTIONS, PROTOCOL_SECTION, SELECTOR_SECTION, category, class,
-    class_data, method_list, protocol,
+    CATEGORY_SECTIONS, CLASS_SECTIONS, METHOD_SECTION, PROTOCOL_SECTION, SELECTOR_SECTION,
+    category, class, class_data, method_list, protocol,
 };
 use crate::parse::{MachoError, Section};
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,6 +87,9 @@ impl Cache {
         for slot in slots(sections, &[PROTOCOL_SECTION]) {
             restorer.protocol(slot)?;
         }
+        for section in sections.iter().filter(|section| section.sectname == METHOD_SECTION) {
+            restorer.other_methods(section)?;
+        }
         for section in sections.iter().filter(|section| section.sectname == IMAGE_INFO_SECTION) {
             let flags = self.word(section.addr + IMAGE_FLAGS)?;
             restorer.out.words.insert(section.addr + IMAGE_FLAGS, flags & !PREPARED);
@@ -94,7 +97,7 @@ impl Cache {
         Ok(restorer.out)
     }
 
-    fn word(&self, addr: u64) -> Result<u32, MachoError> {
+    pub(super) fn word(&self, addr: u64) -> Result<u32, MachoError> {
         let bytes = self.read(addr, 4)?;
         Ok(bytes.first_chunk().map_or(0, |&bytes| u32::from_le_bytes(bytes)))
     }
@@ -183,9 +186,22 @@ impl Restorer<'_> {
             Some(&list) => list.filter(|&list| self.seen.insert(list)),
             None => self.follow(slot)?,
         };
-        let Some(list) = list else {
-            return Ok(());
-        };
+        list.map_or(Ok(()), |list| self.method_list(list))
+    }
+
+    /// Generic classes of Swift are in no list of classes, but their methods are in the section.
+    fn other_methods(&mut self, section: &Section) -> Result<(), MachoError> {
+        for list in method_list::find_all(section.addr..section.addr + section.size, |addr| {
+            self.cache.word(addr)
+        })? {
+            if self.seen.insert(list) {
+                self.method_list(list)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn method_list(&mut self, list: u64) -> Result<(), MachoError> {
         let flags = self.cache.word(list)?;
         let prepared =
             method_list::PREPARED | method_list::SHARED_SELECTORS | method_list::SHARED_TYPES;

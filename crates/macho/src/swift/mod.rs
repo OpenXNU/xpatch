@@ -192,9 +192,13 @@ impl Image {
         })
     }
 
+    /// Small libraries with Swift code have no section for it.
     #[must_use]
     pub fn has_swift(&self) -> bool {
+        let is_mangled = |name: &String| name.starts_with(MANGLED_PREFIX);
         self.sections.iter().any(is_swift)
+            || self.stubs.values().any(is_mangled)
+            || self.exports.keys().any(is_mangled)
     }
 
     /// Stubs of functions that are only called from async functions, which they replace.
@@ -315,6 +319,6 @@ impl Image {
     /// names. This is not the case for C functions that take or return structs.
     #[must_use]
     pub fn is_swift_function(&self, name: &str) -> bool {
-        self.has_swift() && (name.starts_with(MANGLED_PREFIX) || name.starts_with(RUNTIME_PREFIX))
+        (name.starts_with(MANGLED_PREFIX) || name.starts_with(RUNTIME_PREFIX)) && self.has_swift()
     }
 }
