@@ -82,6 +82,12 @@ The libraries of macOS itself are only in its shared cache. Pass the arm64e cach
 $ xpatch --cache dyld_shared_cache_arm64e build /usr/lib/libz.1.dylib patches libz.1.dylib
 ```
 
+`build-libraries` translates many of them at once, which is much faster than separate builds:
+
+```shell
+$ xpatch --cache dyld_shared_cache_arm64e build-libraries patches out /usr/lib/libz.1.dylib /usr/lib/libbz2.1.0.dylib
+```
+
 This is new, and not all libraries can be built yet.
 
 See [docs/patching.md](docs/patching.md) for Rust patches, signature files and the other options.

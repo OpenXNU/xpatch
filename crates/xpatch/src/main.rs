@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod assembly;
+mod batch;
 mod build;
 mod bundle;
 mod decode;
@@ -20,13 +21,16 @@ mod toolchain;
 mod unsupported;
 
 use anyhow::{Context, Result};
+use build::BuildOpts;
 use clap::{Parser, Subcommand};
+use jobs::Runner;
 use libcxx::Libcxx;
 use libraries::Libraries;
 use method_types::TypeSources;
 use rayon::ThreadPoolBuilder;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{process, thread};
 use toolchain::{Lto, MAX_OPT_LEVEL};
 
@@ -97,36 +101,51 @@ enum Command {
     },
     /// Translate an arm64 program, library or app, and replace the patched functions
     Build {
-        /// Use the instructions of this CPU, or `any` for all CPUs that macOS supports.
-        /// The default is the CPU of this machine
-        #[arg(long)]
-        cpu: Option<String>,
         #[command(flatten)]
-        types: TypeSources,
-        #[arg(long)]
-        no_lto: bool,
-        /// Lower levels build much faster, but the new file is slower. They also disable link-time
-        /// optimization
-        #[arg(short = 'O', long, value_name = "LEVEL", default_value_t = MAX_OPT_LEVEL,
-              value_parser = clap::value_parser!(u8).range(0..=i64::from(MAX_OPT_LEVEL)))]
-        opt_level: u8,
+        args: BuildArgs,
         /// A translated libc++, which programs written in C++ need. It is copied into the app, or
         /// next to the new file
         #[arg(long, value_name = "LIBRARY")]
         libcxx: Option<PathBuf>,
-        /// How many threads to use. The default is one for each core
-        #[arg(short, long)]
-        jobs: Option<NonZero<usize>>,
-        /// List all functions that are used through pointers and not declared
-        #[arg(short, long)]
-        verbose: bool,
-        /// Crash when an unsupported instruction is reached instead of stopping the build
-        #[arg(long)]
-        trap_unsupported: bool,
         library: PathBuf,
         patch_dir: PathBuf,
         output: PathBuf,
     },
+    /// Translate many programs and libraries, each to its own path in the output directory
+    BuildLibraries {
+        #[command(flatten)]
+        args: BuildArgs,
+        patch_dir: PathBuf,
+        output: PathBuf,
+        #[arg(required = true)]
+        libraries: Vec<PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+struct BuildArgs {
+    /// Use the instructions of this CPU, or `any` for all CPUs that macOS supports.
+    /// The default is the CPU of this machine
+    #[arg(long)]
+    cpu: Option<String>,
+    #[command(flatten)]
+    types: TypeSources,
+    #[arg(long)]
+    no_lto: bool,
+    /// Lower levels build much faster, but the new file is slower. They also disable link-time
+    /// optimization
+    #[arg(short = 'O', long, value_name = "LEVEL", default_value_t = MAX_OPT_LEVEL,
+          value_parser = clap::value_parser!(u8).range(0..=i64::from(MAX_OPT_LEVEL)))]
+    opt_level: u8,
+    /// How many threads to use. The default is one for each core
+    #[arg(short, long)]
+    jobs: Option<NonZero<usize>>,
+    /// List all functions that are used through pointers and not declared
+    #[arg(short, long)]
+    verbose: bool,
+    /// Crash when an unsupported instruction is reached instead of stopping the build
+    #[arg(long)]
+    trap_unsupported: bool,
 }
 
 fn main() {
@@ -158,24 +177,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Ir { types, glue, library, patch_dir, output } => {
             build::cmd_ir(&files, &library, &patch_dir, &output, &types, glue.as_deref())
         }
-        Command::Build {
-            cpu,
-            types,
-            no_lto,
-            opt_level,
-            libcxx,
-            jobs,
-            verbose,
-            trap_unsupported,
-            library,
-            patch_dir,
-            output,
-        } => {
-            let cpu = build::select_cpu(cpu);
-            let lto = if no_lto || opt_level < MAX_OPT_LEVEL { Lto::Off } else { Lto::Full };
-            let jobs =
-                jobs.or_else(|| thread::available_parallelism().ok()).map_or(1, NonZero::get);
-            ThreadPoolBuilder::new().num_threads(jobs).build_global()?;
+        Command::Build { args, libcxx, library, patch_dir, output } => {
             let is_bundle = library.is_dir();
             let directory = if is_bundle {
                 bundle::library_directory(&library, &output)
@@ -183,20 +185,33 @@ fn run(cli: Cli) -> Result<()> {
                 output.parent().unwrap_or(Path::new("")).to_path_buf()
             };
             let libcxx = libcxx.map(|path| Libcxx::read(path, directory)).transpose()?;
-            let opts = build::BuildOpts {
-                lto,
-                opt_level,
-                jobs,
-                cpu,
-                types,
-                verbose,
-                trap_unsupported,
-                libcxx,
-                is_bundle,
-            };
+            let opts = BuildOpts { libcxx, is_bundle, ..args.options()? };
             let build = if is_bundle { bundle::cmd_build } else { build::cmd_build };
             build(&files, &library, &patch_dir, &output, &opts)
         }
+        Command::BuildLibraries { args, patch_dir, output, libraries } => {
+            batch::cmd_build_libraries(&files, &libraries, &patch_dir, &output, &args.options()?)
+        }
+    }
+}
+
+impl BuildArgs {
+    fn options(self) -> Result<BuildOpts> {
+        let is_fast = self.no_lto || self.opt_level < MAX_OPT_LEVEL;
+        let threads =
+            self.jobs.or_else(|| thread::available_parallelism().ok()).map_or(1, NonZero::get);
+        ThreadPoolBuilder::new().num_threads(threads).build_global()?;
+        Ok(BuildOpts {
+            lto: if is_fast { Lto::Off } else { Lto::Full },
+            opt_level: self.opt_level,
+            runner: Arc::new(Runner::new(threads)),
+            cpu: build::select_cpu(self.cpu),
+            types: self.types,
+            verbose: self.verbose,
+            trap_unsupported: self.trap_unsupported,
+            libcxx: None,
+            is_bundle: false,
+        })
     }
 }
 

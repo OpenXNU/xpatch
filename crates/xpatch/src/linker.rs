@@ -131,7 +131,7 @@ pub fn link_command(
     for symbol in RUNTIME_SYMBOLS {
         cmd.args(["-U", symbol]);
     }
-    cmd.arg(format!("--thinlto-jobs={}", opts.jobs));
+    cmd.arg(format!("--thinlto-jobs={}", opts.runner.threads));
     cmd.arg("-exported_symbols_list").arg(&exports);
     if let Some(cpu) = &opts.cpu {
         cmd.args(["-mcpu", cpu]);

@@ -3,7 +3,7 @@ use patch::compiler::run;
 use std::iter;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
 /// A command and the file that it writes.
@@ -12,18 +12,70 @@ pub struct Job {
     pub out: PathBuf,
 }
 
-/// Runs up to `threads` commands at the same time. Returns their files in the order of `jobs`.
-pub fn run_all(jobs: Vec<Job>, threads: usize) -> Result<Vec<PathBuf>> {
-    let outputs = jobs.iter().map(|job| job.out.clone()).collect();
-    let queue = Mutex::new(jobs.into_iter());
-    let next = || queue.lock().ok()?.next();
-    let work = || iter::from_fn(next).try_for_each(|mut job| run(&mut job.cmd).map(drop));
-    thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        workers.into_iter().try_for_each(|worker| match worker.join() {
-            Ok(result) => result,
-            Err(panic) => std::panic::resume_unwind(panic),
-        })
-    })?;
-    Ok(outputs)
+/// Something that several threads share, like memory or processor cores.
+pub struct Budget {
+    total: u64,
+    free: Mutex<u64>,
+    returned: Condvar,
+}
+
+pub struct Share<'a> {
+    budget: &'a Budget,
+    amount: u64,
+}
+
+impl Budget {
+    pub fn new(total: u64) -> Self {
+        Self { total, free: Mutex::new(total), returned: Condvar::new() }
+    }
+
+    /// Waits until there is enough. A share that is larger than the whole budget gets all of it.
+    pub fn take(&self, amount: u64) -> Share<'_> {
+        let amount = amount.min(self.total);
+        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let free = self.returned.wait_while(free, |free| *free < amount);
+        *free.unwrap_or_else(PoisonError::into_inner) -= amount;
+        Share { budget: self, amount }
+    }
+}
+
+impl Drop for Share<'_> {
+    fn drop(&mut self) {
+        *self.budget.free.lock().unwrap_or_else(PoisonError::into_inner) += self.amount;
+        self.budget.returned.notify_all();
+    }
+}
+
+/// Runs commands at the same time, even if several libraries are translated.
+pub struct Runner {
+    pub threads: usize,
+    cores: Budget,
+}
+
+impl Runner {
+    pub fn new(threads: usize) -> Self {
+        Self { threads, cores: Budget::new(threads as u64) }
+    }
+
+    /// Returns the files of the commands in the order of `jobs`.
+    pub fn run_all(&self, jobs: Vec<Job>) -> Result<Vec<PathBuf>> {
+        let outputs = jobs.iter().map(|job| job.out.clone()).collect();
+        let workers = self.threads.min(jobs.len());
+        let queue = Mutex::new(jobs.into_iter());
+        let next = || queue.lock().ok()?.next();
+        let work = || {
+            iter::from_fn(next).try_for_each(|mut job| {
+                let _core = self.cores.take(1);
+                run(&mut job.cmd).map(drop)
+            })
+        };
+        thread::scope(|scope| {
+            let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+            workers.into_iter().try_for_each(|worker| match worker.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+        })?;
+        Ok(outputs)
+    }
 }

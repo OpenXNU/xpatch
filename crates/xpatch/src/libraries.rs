@@ -66,6 +66,20 @@ impl Libraries {
         }
     }
 
+    /// Makes `method_types` fast for many libraries.
+    pub fn remember_methods(&self) -> Result<()> {
+        let cache = self.cache.as_ref().filter(|_| self.has_translated_macos());
+        cache.map_or(Ok(()), |cache| Ok(cache.remember_methods()?))
+    }
+
+    /// The size of the code of a library, or of the file if it is not in the shared cache.
+    pub fn code_bytes(&self, path: &Path) -> Result<u64> {
+        match (&self.cache, path.to_str()) {
+            (Some(cache), Some(name)) if cache.contains(name) => Ok(cache.code_bytes(name)?),
+            _ => Ok(fs::metadata(path).with_context(|| format!("read {}", path.display()))?.len()),
+        }
+    }
+
     pub fn has_translated_macos(&self) -> bool {
         !self.native.is_empty()
     }

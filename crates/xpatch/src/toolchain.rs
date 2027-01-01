@@ -1,5 +1,5 @@
 use crate::build::BuildOpts;
-use crate::jobs::{Job, run_all};
+use crate::jobs::Job;
 use crate::linker::{Output, link_command};
 use anyhow::{Context, Result};
 use arm64::INSN_BYTES;
@@ -141,7 +141,7 @@ pub fn optimize_parts(
         job.cmd.arg(argument).args(ALIGN_FUNCTIONS);
         job
     });
-    objects.extend(run_all(jobs.collect(), opts.jobs)?);
+    objects.extend(opts.runner.run_all(jobs.collect())?);
     Ok(objects)
 }
 

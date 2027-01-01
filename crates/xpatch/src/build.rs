@@ -1,5 +1,7 @@
+use crate::jobs::Runner;
 use crate::libcxx::Libcxx;
 use crate::libraries::Libraries;
+use crate::linker;
 use crate::linker::Output;
 use crate::match_patch::{self, Prepared};
 use crate::method_types::TypeSources;
@@ -7,7 +9,6 @@ use crate::split::split;
 use crate::stored::StoredFunctions;
 use crate::toolchain::{self, Lto};
 use crate::unsupported;
-use crate::{jobs, linker};
 use anyhow::{Context, Result, bail};
 use lift::{LiftOutput, Undeclared};
 use macho::Image;
@@ -18,6 +19,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, ErrorKind, Seek as _, Write as _};
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// The name for code that runs on all CPUs that macOS for x86_64 supports.
@@ -30,8 +32,7 @@ const HALF_CONVERSIONS_C: &str = include_str!("half_conversions.c");
 pub struct BuildOpts {
     pub lto: Lto,
     pub opt_level: u8,
-    /// The number of commands and threads that run at the same time.
-    pub jobs: usize,
+    pub runner: Arc<Runner>,
     /// Without one, the code runs on all CPUs.
     pub cpu: Option<String>,
     pub types: TypeSources,
@@ -242,7 +243,7 @@ fn compile(
     for (i, patch) in prep.patches.values().enumerate() {
         jobs.push(toolchain::compile_patch(compiler, patch, &format!("patch_{i}.o"), opts)?);
     }
-    let objects = jobs::run_all(jobs, opts.jobs)?;
+    let objects = opts.runner.run_all(jobs)?;
     if opts.lto == Lto::Thin {
         return toolchain::optimize_parts(compiler, output, objects, opts);
     }
