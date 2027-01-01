@@ -68,7 +68,9 @@ impl References {
             Fixup::Rebase { target, .. } => Some(target),
             _ => None,
         });
-        Ok(Self { branches, calls, pointers: pointers.collect() })
+        let swift = image.swift.references.values().map(|reference| reference.target);
+        let objc = image.objc.relative_pointers.values().copied();
+        Ok(Self { branches, calls, pointers: pointers.chain(swift).chain(objc).collect() })
     }
 
     /// Other code uses labels only if they are functions. Clang moves the ends of several
