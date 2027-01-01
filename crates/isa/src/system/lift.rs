@@ -59,7 +59,7 @@ fn lift_mrs(env: &mut LiftEnv, reg: UserSysReg, rt: Reg) {
     let val = match reg {
         UserSysReg::Nzcv => read_nzcv(env),
         UserSysReg::Dit => load_tls(env, "@__xpatch_dit"),
-        UserSysReg::TpidrEl0 => load_tls(env, "@__xpatch_tpidr_el0"),
+        UserSysReg::TpidrEl0 => env.ir.emit_val(format_args!("call i64 @__xpatch_cpu_number()")),
         UserSysReg::DczidEl0 => DCZID_64_BYTES.into(),
         UserSysReg::Tpidr2El0 => 0_u64.into(),
         UserSysReg::CtrEl0 => CTR_APPLE_M1.into(),
@@ -80,14 +80,15 @@ fn lift_msr(env: &mut LiftEnv, reg: UserSysReg, rt: Reg) {
             let masked = env.ir.binop(BinOp::And, IrType::I64, raw, DIT_BIT);
             store_tls(env, "@__xpatch_dit", masked);
         }
-        UserSysReg::TpidrEl0 => store_tls(env, "@__xpatch_tpidr_el0", raw),
         UserSysReg::Fpcr => {
             env.ir.emit_void(format_args!("call void @__xpatch_write_fpcr(i64 {raw})"));
         }
         UserSysReg::Fpsr => {
             env.ir.emit_void(format_args!("call void @__xpatch_write_fpsr(i64 {raw})"));
         }
-        UserSysReg::DczidEl0
+        // The kernel replaces this number when it runs another thread.
+        UserSysReg::TpidrEl0
+        | UserSysReg::DczidEl0
         | UserSysReg::Tpidr2El0
         | UserSysReg::CtrEl0
         | UserSysReg::CntfrqEl0

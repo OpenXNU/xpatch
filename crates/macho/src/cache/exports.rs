@@ -246,6 +246,16 @@ impl Cache {
         })
     }
 
+    /// Strings are between the code of other libraries if they are equal to the end of their data.
+    pub(super) fn is_empty_string(&self, addr: u64, imports: &Imports) -> Result<bool, MachoError> {
+        if self.is_data(addr) || self.is_constant(addr) {
+            return Ok(false);
+        }
+        // No function starts with such an instruction.
+        let is_zero = self.read(addr, 4)?.iter().all(|&byte| byte == 0);
+        Ok(is_zero && self.import_at(addr, imports).is_none())
+    }
+
     fn name_at(&self, library: &str, addr: u64, seen: &mut BTreeSet<String>) -> Option<String> {
         if !self.contains(library) || !seen.insert(library.to_string()) {
             return None;

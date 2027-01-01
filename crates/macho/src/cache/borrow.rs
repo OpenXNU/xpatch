@@ -329,7 +329,10 @@ impl Cache {
         }
         for &(_, target) in &fixups {
             let target = without_tag(target);
-            if self.is_constant(target) && !is_inside(own, target) {
+            if is_inside(own, target) {
+                continue;
+            }
+            if self.is_constant(target) || self.is_empty_string(target, imports)? {
                 pieces.insert(target, self.string(target)?);
             }
         }

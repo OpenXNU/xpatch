@@ -11,7 +11,7 @@ uint64_t read_ctr(void);
 uint64_t read_counter(void);
 uint64_t read_apple_counter(void);
 uint64_t read_counter_frequency(void);
-uint64_t roundtrip_tpidr(uint64_t v);
+uint64_t read_cpu_number(void);
 uint64_t roundtrip_nzcv(uint64_t v);
 uint64_t roundtrip_dit(void);
 void zero_cache_line(void *p);
@@ -54,9 +54,9 @@ EXP uint64_t read_counter_frequency(void) {
     return v;
 }
 
-EXP uint64_t roundtrip_tpidr(uint64_t v) {
+EXP uint64_t read_cpu_number(void) {
     uint64_t out;
-    __asm__ volatile("msr tpidr_el0, %1\n mrs %0, tpidr_el0" : "=r"(out) : "r"(v));
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(out));
     return out;
 }
 
@@ -123,8 +123,10 @@ int main(void) {
     if (read_ctr() != 0x8444c004ULL) { fprintf(stderr, "ctr mismatch\n"); return 2; }
     if (read_apple_counter() != read_counter()) { fprintf(stderr, "apple counter mismatch\n"); return 4; }
     if (read_counter() != 2 * read_counter_frequency()) { fprintf(stderr, "counter mismatch\n"); return 3; }
-    if (roundtrip_tpidr(0x1122334455667788ULL) != 0x1122334455667788ULL) {
-        fprintf(stderr, "tpidr mismatch\n"); return 5;
+    uint16_t table[8];
+    __asm__ volatile("sidt %0" : "=m"(table));
+    if (read_cpu_number() != (table[0] & 0xfff)) {
+        fprintf(stderr, "cpu number mismatch\n"); return 5;
     }
     if (roundtrip_nzcv(0xf0000000ULL) != 0xf0000000ULL) {
         fprintf(stderr, "nzcv mismatch\n"); return 9;

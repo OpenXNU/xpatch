@@ -142,7 +142,6 @@ define internal <16 x i8> @__xpatch_pshufb(<16 x i8> %t, <16 x i8> %c) \"target-
   ret <16 x i8> %r
 }
 
-@__xpatch_tpidr_el0 = internal thread_local global i64 0
 @__xpatch_dit = internal thread_local global i64 0
 @__xpatch_excl_valid = internal thread_local global i8 0
 @__xpatch_excl_addr = internal thread_local global i64 0
@@ -156,6 +155,16 @@ define internal i64 @__xpatch_counter() {
   %scaled = mul i64 %ns, 3
   %ticks = udiv i64 %scaled, 125
   ret i64 %ticks
+}
+
+; The kernel of macOS stores the number of the processor in TPIDR_EL0 on arm64, and in the limit of
+; the interrupt table on x86_64 (_os_cpu_number in os/tsd.h of XNU).
+define internal i64 @__xpatch_cpu_number() {
+  %table = alloca [16 x i8], align 8
+  call void asm sideeffect \"sidt $0\", \"=*m\"(ptr elementtype([16 x i8]) %table)
+  %limit = load i64, ptr %table, align 8
+  %number = and i64 %limit, 4095
+  ret i64 %number
 }
 
 ; The first slot of the thread-specific data has the address of the pthread structure, which
