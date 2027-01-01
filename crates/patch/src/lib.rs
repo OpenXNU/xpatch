@@ -36,7 +36,8 @@ pub use messages::{Messages, Variant, send_name};
 pub use runtime::{Entry, emit_entries_c, lazy_flag_symbol, lazy_pointers_symbol};
 pub use spec::{PatchKind, PatchSpec, function_name, load_patches, patches_of};
 pub use system::{
-    LAZY_LOAD, add_system_declarations, data_directory, has_fetched_declarations, is_fenv,
-    is_noreturn, native_name, store_declarations, system_declaration, system_methods, x86_64_name,
+    LAZY_LOAD, OptionalStyle, add_system_declarations, data_directory, has_fetched_declarations,
+    is_fenv, is_noreturn, native_name, optional_args_of_methods, store_declarations,
+    system_declaration, system_methods, takes_list, x86_64_name,
 };
 pub use variadic::{DirectRegs, OptionalArgs, Variadic};

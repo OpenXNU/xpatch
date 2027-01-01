@@ -54,6 +54,7 @@ fn types_from_another_library() {
     let messages = build();
     assert!(methods.iter().all(|name| messages.contains(name)), "{messages}");
     assert!(messages.contains("`add:` seems to have optional arguments"), "{messages}");
+    assert!(!messages.contains("`arrayWithObjects:`"), "{messages}");
     fs::create_dir(file("Host")).unwrap();
     for opt in ["-O0", "-O2"] {
         build_arm64(&[source("objc/host.m")], &patches, opt, &file("Host/libhost.dylib"));

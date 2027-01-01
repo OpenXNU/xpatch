@@ -2,7 +2,7 @@ use crate::decode::decode_function;
 use crate::libraries::Libraries;
 use anyhow::Result;
 use macho::{Image, Method};
-use patch::{Compiler, Messages};
+use patch::{Compiler, Messages, OptionalStyle};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +66,26 @@ pub fn find_messages(
         );
     }
     Ok(messages)
+}
+
+/// The selectors of methods in the library that take optional arguments in the same way as those of
+/// macOS with the same name.
+pub fn methods_like_macos(image: &Image) -> Result<BTreeSet<&String>> {
+    let styles = patch::optional_args_of_methods();
+    let mut out = BTreeSet::new();
+    for method in &image.objc.methods {
+        let Some(style) = styles.get(method.selector.as_str()) else {
+            continue;
+        };
+        let is_same = match style {
+            OptionalStyle::Variadic => has_optional_args(image, method)?,
+            OptionalStyle::List => patch::takes_list(method),
+        };
+        if is_same {
+            out.insert(&method.selector);
+        }
+    }
+    Ok(out)
 }
 
 /// Reads the given libraries and all others that come with the program.

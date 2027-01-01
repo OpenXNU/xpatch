@@ -47,6 +47,16 @@ void *xpatch_initWithFormat_locale_arguments(void *self, void *selector, xp_form
 void *xpatch_predicateWithFormat_arguments(void *self, void *selector, xp_format format, va_list args) MESSAGE("predicateWithFormat:arguments:");
 void *xpatch_expressionWithFormat_arguments(void *self, void *selector, xp_format format, va_list args) MESSAGE("expressionWithFormat:arguments:");
 void xpatch_raise_format_arguments(void *self, void *selector, void *name, xp_format format, va_list args) MESSAGE("raise:format:arguments:");
+void *xpatch_stringWithValidatedFormat(void *self, void *selector, xp_format format, void *specifiers, void *error, ...) MESSAGE("stringWithValidatedFormat:validFormatSpecifiers:error:");
+void *xpatch_stringWithValidatedFormatv(void *self, void *selector, xp_format format, void *specifiers, void *error, va_list args);
+void *xpatch_localizedStringWithValidatedFormat(void *self, void *selector, xp_format format, void *specifiers, void *error, ...) MESSAGE("localizedStringWithValidatedFormat:validFormatSpecifiers:error:");
+void *xpatch_localizedStringWithValidatedFormatv(void *self, void *selector, xp_format format, void *specifiers, void *error, va_list args);
+void *xpatch_initWithValidatedFormat(void *self, void *selector, xp_format format, void *specifiers, void *error, ...) MESSAGE("initWithValidatedFormat:validFormatSpecifiers:error:");
+void *xpatch_initWithValidatedFormatv(void *self, void *selector, xp_format format, void *specifiers, void *error, va_list args);
+void *xpatch_initWithValidatedFormat_locale(void *self, void *selector, xp_format format, void *specifiers, void *locale, void *error, ...) MESSAGE("initWithValidatedFormat:validFormatSpecifiers:locale:error:");
+void *xpatch_initWithValidatedFormat_localev(void *self, void *selector, xp_format format, void *specifiers, void *locale, void *error, va_list args);
+void *xpatch_initWithValidatedFormat_arguments(void *self, void *selector, xp_format format, void *specifiers, va_list args, void *error) MESSAGE("initWithValidatedFormat:validFormatSpecifiers:arguments:error:");
+void *xpatch_initWithValidatedFormat_locale_arguments(void *self, void *selector, xp_format format, void *specifiers, void *locale, va_list args, void *error) MESSAGE("initWithValidatedFormat:validFormatSpecifiers:locale:arguments:error:");
 void *xpatch_arrayWithObjects(void *self, void *selector, void *first, ...) MESSAGE("arrayWithObjects:") __attribute__((sentinel));
 void *xpatch_setWithObjects(void *self, void *selector, void *first, ...) MESSAGE("setWithObjects:") __attribute__((sentinel));
 void *xpatch_orderedSetWithObjects(void *self, void *selector, void *first, ...) MESSAGE("orderedSetWithObjects:") __attribute__((sentinel));

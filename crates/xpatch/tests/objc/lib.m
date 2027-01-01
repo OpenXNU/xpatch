@@ -39,6 +39,14 @@ static long live;
 	va_end(args);
 	return sum;
 }
+- (long)arrayWithObjects:(id)first, ... {
+	va_list args;
+	va_start(args, first);
+	long count = number;
+	for (id next = first; next; next = va_arg(args, id)) count++;
+	va_end(args);
+	return count;
+}
 - (struct exact)twice:(struct exact)e { return (struct exact){ { e.first.value * 2 }, e.second + number }; }
 - (long)ignore:(struct nothing)n { return number; }
 - (void)fail { @throw self; }

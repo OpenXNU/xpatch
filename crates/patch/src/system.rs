@@ -27,6 +27,35 @@ const DATA_DIRECTORY: &str = ".local/share/xpatch";
 const FUNCTIONS_FILE: &str = "functions.h";
 const METHODS_FILE: &str = "methods.txt";
 const MESSAGE_MACRO: &str = " MESSAGE(\"";
+/// How the types of an arm64 method describe a `va_list`.
+const VA_LIST_ENCODING: char = '*';
+
+/// What the optional arguments of a method look like to arm64 code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionalStyle {
+    /// On the stack of the caller.
+    Variadic,
+    /// Behind the pointer of a `va_list`.
+    List,
+}
+
+/// Whether a method takes something that could be a `va_list`.
+#[must_use]
+pub fn takes_list(method: &Method) -> bool {
+    method.types.contains(VA_LIST_ENCODING)
+}
+
+/// The methods of macOS with optional arguments, by their selectors.
+#[must_use]
+pub fn optional_args_of_methods() -> BTreeMap<&'static str, OptionalStyle> {
+    let System { functions, selectors, .. } = System::read();
+    let style = |name| {
+        let line: &str = functions.get(name)?;
+        let list = line.contains("va_list").then_some(OptionalStyle::List);
+        list.or_else(|| line.contains("...").then_some(OptionalStyle::Variadic))
+    };
+    selectors.into_iter().filter_map(|(selector, name)| Some((selector, style(name)?))).collect()
+}
 
 /// On x86_64, the plain names of these belong to old variants with other structs.
 const CHANGED_NAMES: [&str; 25] = [

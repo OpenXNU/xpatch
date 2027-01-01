@@ -1,6 +1,6 @@
 use crate::decode::decode_function;
 use crate::libraries::{Libraries, file_name};
-use crate::method_types::{TypeSources, find_messages};
+use crate::method_types::{TypeSources, find_messages, methods_like_macos};
 use crate::unsupported;
 use abi::DecodedFn;
 use anyhow::{Result, bail};
@@ -165,7 +165,8 @@ fn add_system_declarations(
     let imports = image.stubs.values().filter(from_macos).chain(own_main).chain(own).collect();
     let methods = image.objc.methods.iter().filter(|method| method.function.is_some());
     let own: BTreeSet<&String> = methods.map(|method| &method.selector).collect();
-    let selectors = image.objc.selectors.values().filter(|name| !own.contains(name)).collect();
+    let mut selectors = methods_like_macos(image)?;
+    selectors.extend(image.objc.selectors.values().filter(|name| !own.contains(name)));
     Ok(patch::add_system_declarations(compiler, header, &imports, &selectors)?)
 }
 
