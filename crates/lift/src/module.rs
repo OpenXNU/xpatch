@@ -234,14 +234,13 @@ fn collect_native_regs(
     typed.chain(retains.iter().map(|(&addr, retain)| (addr, retain_regs(retain)))).collect()
 }
 
-/// The variants for other registers than x0 keep all others.
 fn retain_regs(retain: &Retain) -> NativeCallRegs {
     let result = if retain.returns_object { RegSet::gp(0..=0) } else { RegSet::EMPTY };
     let register = retain.register.unwrap_or_default();
     NativeCallRegs {
         arg_regs: RegSet::gp(register..=register),
         ret_regs: result,
-        clobbered: retain.register.map_or(Convention::C.clobbered, |_| result),
+        clobbered: if retain.keeps_registers { result } else { Convention::C.clobbered },
         stack_bytes: 0,
         noreturn: false,
     }

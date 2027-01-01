@@ -95,9 +95,14 @@ pub fn prepare(
 
 /// Functions whose declaration has to be known.
 fn typed_functions(image: &Image, places: &BTreeMap<String, u64>) -> BTreeSet<String> {
-    let is_typed =
-        |name: &&String| Send::from_symbol(name).is_none() && !image.is_swift_function(name);
-    places.keys().chain(image.stubs.values().filter(is_typed)).cloned().collect()
+    let retains = image.retain_stubs();
+    let is_typed = |(addr, name): &(&u64, &String)| {
+        Send::from_symbol(name).is_none()
+            && !image.is_swift_function(name)
+            && !retains.contains_key(addr)
+    };
+    let stubs = image.stubs.iter().filter(is_typed).map(|(_, name)| name);
+    places.keys().chain(stubs).cloned().collect()
 }
 
 /// Functions that work without a declaration: the ones that translated files call from each other,

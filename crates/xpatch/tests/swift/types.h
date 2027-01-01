@@ -29,6 +29,7 @@ SWIFT long small(long a, long b, long c, long d, long e, long f, long g, long h,
 SWIFT long call_pair(int x) SYMBOL("8callpair");
 SWIFT long call_small(__typeof__(small) *function) SYMBOL("9callsmall");
 long keep(struct counter *object) SYMBOL("4keep");
+long keep_objc(struct counter *object) SYMBOL("9keep_objc");
 
 void drop(struct counter **object) SYMBOL("4drop");
 

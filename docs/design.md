@@ -157,7 +157,7 @@ Small arguments on the stack are packed on arm64 and take 8 bytes each on x86_64
 
 Calls to Swift functions in other libraries do not use the `cpu` struct if the mangled name tells how many arguments the function has, and all of them fit into registers. xpatch passes the registers on in the same order, so it does not need the types. The name also tells which registers contain results. Other functions are called like function pointers, which is slower.
 
-arm64 has variants of `swift_retain` and `swift_release` for each register, like `swift_retain_x19`. They are replaced with calls to the normal functions.
+arm64 has variants of `swift_retain`, `swift_release`, `objc_retain` and `objc_release` for each register, like `swift_retain_x19`. They are replaced with calls to the normal functions.
 
 Enums with several payloads use the unused bits of pointers for the tag, and these are different on both architectures. The values can be anywhere in memory, so xpatch cannot convert them. Translated libraries can use such values together because their code and metadata use the same bits, and the Swift runtime only accesses them with functions from the metadata. The standard library does not have to be translated. Its only public enums of this kind are in the iterators of `Dictionary` and `Set`, and both architectures use the same bit there.
 

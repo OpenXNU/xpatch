@@ -41,6 +41,14 @@ struct counter *swift_retain(struct counter *object)
 
 void swift_release(struct counter *object) { object->value -= 3; }
 
+struct counter *objc_retain(struct counter *object)
+{
+	object->value += 100;
+	return object;
+}
+
+void objc_release(struct counter *object) { object->value -= 30; }
+
 static long result;
 
 ASYNC void native_step(long left, long sum, __typeof__(add_all) *next,
@@ -103,6 +111,9 @@ int main(int argc, char **argv)
 	FIND(keep, "4keep");
 	struct counter object = { 0 };
 	CHECK(p_keep(&object) == 117 && object.value == 17);
+	FIND(keep_objc, "9keep_objc");
+	CHECK(p_keep_objc(&object) == 187);
+	object.value = 17;
 
 	/* The register for errors is one that C functions have to save. */
 	FIND(drop, "4drop");
