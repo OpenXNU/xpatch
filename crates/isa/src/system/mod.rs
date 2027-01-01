@@ -8,6 +8,8 @@ use arm64::Reg;
 pub enum UserSysReg {
     Nzcv,
     DczidEl0,
+    /// Set while SME has registers that were not saved yet, so it is always zero.
+    Tpidr2El0,
     CtrEl0,
     TpidrEl0,
     TpidrroEl0,

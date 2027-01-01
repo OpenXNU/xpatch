@@ -61,6 +61,7 @@ fn lift_mrs(env: &mut LiftEnv, reg: UserSysReg, rt: Reg) {
         UserSysReg::Dit => load_tls(env, "@__xpatch_dit"),
         UserSysReg::TpidrEl0 => load_tls(env, "@__xpatch_tpidr_el0"),
         UserSysReg::DczidEl0 => DCZID_64_BYTES.into(),
+        UserSysReg::Tpidr2El0 => 0_u64.into(),
         UserSysReg::CtrEl0 => CTR_APPLE_M1.into(),
         UserSysReg::CntfrqEl0 => COUNTER_HZ.into(),
         UserSysReg::CntvctEl0 => env.ir.emit_val(format_args!("call i64 @__xpatch_counter()")),
@@ -87,6 +88,7 @@ fn lift_msr(env: &mut LiftEnv, reg: UserSysReg, rt: Reg) {
             env.ir.emit_void(format_args!("call void @__xpatch_write_fpsr(i64 {raw})"));
         }
         UserSysReg::DczidEl0
+        | UserSysReg::Tpidr2El0
         | UserSysReg::CtrEl0
         | UserSysReg::CntfrqEl0
         | UserSysReg::CntvctEl0

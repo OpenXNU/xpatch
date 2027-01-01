@@ -175,7 +175,6 @@ fn decoder_refuses_sme_and_apple_amx_with_specific_messages() {
         (0xe09f_0000, "ld1w za0h.s"),
         (0xe0bf_0000, "st1w za0h.s"),
         (0xd53b_4240, "mrs svcr"),
-        (0xd53b_d0a0, "mrs tpidr2_el0"),
     ];
     for &(word, label) in sme_words {
         let err = isa::decode(0x3000, word).unwrap_err();

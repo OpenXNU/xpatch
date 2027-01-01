@@ -15,7 +15,6 @@ const SME_MAJOR: Encoding = Encoding::new("1 .. 0000 .........................")
 const SME_SVCR_IMM: Encoding = Encoding::new("110101010000001101000 ... 01111111");
 const SME_RDSVL: Encoding = Encoding::new("000001001011111101011 ...........");
 const SME_SVCR_SYS: Encoding = Encoding::new("1101010100 . 1101101000010010 .....");
-const SME_TPIDR2: Encoding = Encoding::new("1101010100 . 1101111010000101 .....");
 const APPLE_AMX: Encoding = Encoding::new("0000000000100000000100 ..........");
 
 /// Apple's counter that needs no barrier, `ACNTVCT_EL0` in XNU.
@@ -29,7 +28,6 @@ pub fn decode(addr: u64, word: u32) -> Result<Option<SysOp>, DecodeError> {
         || SME_SVCR_IMM.matches(word)
         || SME_RDSVL.matches(word)
         || SME_SVCR_SYS.matches(word)
-        || SME_TPIDR2.matches(word)
     {
         return Err(DecodeError::new(addr, word, "SME instruction is not supported"));
     }
@@ -62,6 +60,7 @@ pub fn decode(addr: u64, word: u32) -> Result<Option<SysOp>, DecodeError> {
             (14, 0, 0, true) => UserSysReg::CntfrqEl0,
             (14, 0, 2, true) => UserSysReg::CntvctEl0,
             (13, 0, 2, _) => UserSysReg::TpidrEl0,
+            (13, 0, 5, _) => UserSysReg::Tpidr2El0,
             (13, 0, 3, true) => UserSysReg::TpidrroEl0,
             _ => return Ok(None),
         };
