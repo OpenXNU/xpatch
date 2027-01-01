@@ -57,3 +57,22 @@ FORMAT_METHOD void xpatch_handleFailureInFunctionv(void *self, void *selector, v
 	void *text = xp_new_text(format, args), *percent = xp_object_format();
 	((void (*)(void *, void *, void *, void *, long, void *, ...))xp_format_send)(self, selector, function, file, line, percent, text);
 }
+FORMAT_METHOD void *xpatch_initWithValidatedFormatv(void *self, void *selector, void *format, void *specifiers, void *error, va_list args) {
+	void *init = xp_format_selector("initWithValidatedFormat:validFormatSpecifiers:arguments:error:");
+	return SEND(void *, void *, void *, va_list, void *)(self, init, format, specifiers, args, error);
+}
+FORMAT_METHOD void *xpatch_initWithValidatedFormat_localev(void *self, void *selector, void *format, void *specifiers, void *locale, void *error, va_list args) {
+	void *init = xp_format_selector("initWithValidatedFormat:validFormatSpecifiers:locale:arguments:error:");
+	return SEND(void *, void *, void *, void *, va_list, void *)(self, init, format, specifiers, locale, args, error);
+}
+FORMAT_METHOD void *xpatch_stringWithValidatedFormatv(void *self, void *selector, void *format, void *specifiers, void *error, va_list args) {
+	void *text = SEND(void *)(self, xp_format_selector("alloc"));
+	text = xpatch_initWithValidatedFormatv(text, 0, format, specifiers, error, args);
+	return SEND(void *)(text, xp_format_selector("autorelease"));
+}
+FORMAT_METHOD void *xpatch_localizedStringWithValidatedFormatv(void *self, void *selector, void *format, void *specifiers, void *error, va_list args) {
+	void *locale = SEND(void *)(xp_format_class("NSLocale"), xp_format_selector("currentLocale"));
+	void *text = SEND(void *)(self, xp_format_selector("alloc"));
+	text = xpatch_initWithValidatedFormat_localev(text, 0, format, specifiers, locale, error, args);
+	return SEND(void *)(text, xp_format_selector("autorelease"));
+}

@@ -270,6 +270,7 @@ mod tests {
     use super::{System, add_system_declarations, system_methods};
     use crate::Compiler;
     use crate::ast::read_ast;
+    use crate::messages::FORMAT_METHODS_C;
     use crate::type_encoding::Structs;
     use macho::Method;
     use std::collections::BTreeSet;
@@ -287,6 +288,17 @@ mod tests {
         let found: BTreeSet<_> = nodes.iter().map(|node| &node.name).collect();
         let missing: Vec<_> = names.iter().filter(|&name| !found.contains(name)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn methods_with_lists_are_defined() {
+        let system = System::read();
+        for name in system.selectors.values() {
+            let list_variant = format!("{name}v");
+            if system.functions.contains_key(list_variant.as_str()) {
+                assert!(FORMAT_METHODS_C.contains(&format!("{list_variant}(")), "{list_variant}");
+            }
+        }
     }
 
     #[test]
