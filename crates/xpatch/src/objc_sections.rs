@@ -203,12 +203,12 @@ fn update_signature(file: &mut [u8], start: usize) -> Result<()> {
     Ok(())
 }
 
-fn view<T: Pod>(data: &[u8], at: usize) -> Result<&T> {
+pub fn view<T: Pod>(data: &[u8], at: usize) -> Result<&T> {
     let value = data.get(at..).and_then(|data| from_bytes(data).ok());
     Ok(value.context("Mach-O file is too short")?.0)
 }
 
-fn view_mut<T: Pod>(data: &mut [u8], at: usize) -> Result<&mut T> {
+pub fn view_mut<T: Pod>(data: &mut [u8], at: usize) -> Result<&mut T> {
     let value = data.get_mut(at..).and_then(|data| from_bytes_mut(data).ok());
     Ok(value.context("Mach-O file is too short")?.0)
 }

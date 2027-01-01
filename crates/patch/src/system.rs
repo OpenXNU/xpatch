@@ -56,6 +56,9 @@ const CHANGED_NAMES: [&str; 25] = [
     "telldir",
 ];
 const CHANGED_SUFFIX: &str = "$INODE64";
+/// On x86_64, the plain names of these behave like in old versions of macOS.
+const EXTENDED_NAMES: [&str; 4] = ["fdopen", "fopen", "popen", "realpath"];
+const EXTENDED_SUFFIX: &str = "$DARWIN_EXTSN";
 const FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_DENORMS_ENV";
 const NATIVE_FLUSH_ENVIRONMENT: &str = "_FE_DFL_DISABLE_SSE_DENORMS_ENV";
 /// See `lazy.c`.
@@ -79,6 +82,11 @@ static FETCHED: LazyLock<Fetched> = LazyLock::new(|| {
     }
 });
 
+static NORETURN: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
+    let functions = System::read().functions.into_iter();
+    functions.filter(|(_, line)| line.contains("_Noreturn")).map(|(name, _)| name).collect()
+});
+
 #[must_use]
 pub fn data_directory() -> Option<PathBuf> {
     let home = || Some(PathBuf::from(env::var_os("HOME")?).join(DATA_DIRECTORY));
@@ -95,6 +103,13 @@ pub fn store_declarations(directory: &Path, functions: &str, methods: &str) -> i
     fs::create_dir_all(directory)?;
     fs::write(directory.join(FUNCTIONS_FILE), functions)?;
     fs::write(directory.join(METHODS_FILE), methods)
+}
+
+/// The name that native code uses for a function of macOS, if it is different on arm64.
+#[must_use]
+pub fn native_name(name: &str) -> Option<String> {
+    let of = |names: &[&str], suffix: &str| names.contains(&name).then(|| name.to_owned() + suffix);
+    of(&CHANGED_NAMES, CHANGED_SUFFIX).or_else(|| of(&EXTENDED_NAMES, EXTENDED_SUFFIX))
 }
 
 #[must_use]
@@ -162,6 +177,12 @@ pub fn add_system_declarations(
     let path = compiler.tmp.join("system.h");
     write(&path, &text)?;
     Ok(Some(path))
+}
+
+/// Whether a function of macOS never returns.
+#[must_use]
+pub fn is_noreturn(name: &str) -> bool {
+    NORETURN.contains(name)
 }
 
 /// The declaration of a function of macOS.

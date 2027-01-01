@@ -1,6 +1,6 @@
-use crate::frame::PlanError;
 use crate::function::DecodedFn;
 use crate::liveness::{CALLEE_SAVED, Convention};
+use crate::plan_error::PlanError;
 use arm64::{INSN_BYTES, PhysReg, Reg, RegSet, SpReg};
 use isa::branch::Branch;
 use isa::load_store::LoadStore;

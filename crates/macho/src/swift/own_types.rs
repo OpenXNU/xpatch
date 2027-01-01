@@ -222,7 +222,10 @@ impl<'a> OwnTypes<'a> {
     }
 
     fn has_field(&self, path: &str, field: &str) -> bool {
-        let Some(&descriptor) = self.descriptors.get(path) else {
+        let descriptor = self.descriptors.get(path).copied();
+        // Other kinds of types have something else in the place of the number of fields.
+        let is_struct = |&addr: &u64| self.word(addr).is_some_and(|flags| flags & KIND == STRUCT);
+        let Some(descriptor) = descriptor.filter(is_struct) else {
             return false;
         };
         let Some(list) = self.follow(descriptor + FIELDS) else {

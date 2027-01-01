@@ -1,4 +1,5 @@
 use crate::build::BuildOpts;
+use crate::linked_file;
 use crate::objc_sections::{self, HEADER_PAD};
 use crate::toolchain::ALIGN_FUNCTIONS;
 use anyhow::{Context, Result};
@@ -32,8 +33,16 @@ pub fn link(
 ) -> Result<()> {
     let image = output.image;
     run(link_command(compiler, output, opts)?.args(objects).arg("-o").arg(out))?;
-    if has_runtime_sections(image) {
+    let is_upward = |library: &LinkedLibrary| library.kind == LinkKind::Upward;
+    let has_upward = image.linkage.libraries.iter().any(is_upward);
+    if has_upward || !image.weak_exports.is_empty() || has_runtime_sections(image) {
         let mut file = fs::read(out).context("read linked file")?;
+        if has_upward {
+            linked_file::mark_upward_libraries(&mut file, image)?;
+        }
+        if !image.weak_exports.is_empty() {
+            linked_file::mark_weak_exports(&mut file, &image.weak_exports)?;
+        }
         objc_sections::restore(&mut file, image)?;
         let permissions = fs::metadata(out).context("read linked file")?.permissions();
         // macOS remembers the signature of an existing file.
@@ -55,7 +64,9 @@ pub fn link_command(
 ) -> Result<Command> {
     let exports = compiler.tmp.join("exports");
     let types = image.shared_types.values().map(|ty| &ty.symbol);
-    let names = image.exports.keys().chain(shared_exports).chain(types);
+    let reexports = image.reexports.iter().filter(|reexport| reexport.is_renamed());
+    let reexports = reexports.map(|reexport| &reexport.name);
+    let names = image.exports.keys().chain(shared_exports).chain(types).chain(reexports);
     let symbols: String = names.map(|name| format!("_{name}\n")).collect();
     fs::write(&exports, symbols).context("write export list")?;
 
@@ -96,8 +107,12 @@ pub fn link_command(
     for (i, library) in image.linkage.libraries.iter().enumerate() {
         let stub = compiler.tmp.join(format!("library_{i}.tbd"));
         fs::write(&stub, library_stub(image, library)).context("write library stub")?;
+        let is_reexported = image.reexports.iter().any(|reexport| {
+            !reexport.is_renamed() && image.linkage.library(reexport.library) == Some(library)
+        });
         cmd.arg(match library.kind {
-            LinkKind::Required => "-needed_library",
+            _ if is_reexported => "-reexport_library",
+            LinkKind::Required | LinkKind::Upward => "-needed_library",
             LinkKind::Optional => "-weak_library",
             LinkKind::Exported => "-reexport_library",
         });
@@ -142,6 +157,10 @@ fn library_stub(image: &Image, library: &LinkedLibrary) -> String {
             names.insert(symbol.as_str());
         }
     }
+    let reexports = image.reexports.iter();
+    let reexports =
+        reexports.filter(|reexport| image.linkage.library(reexport.library) == Some(library));
+    symbols.extend(reexports.map(|reexport| reexport.original.as_str()));
     let list = |names: &BTreeSet<&str>| {
         names.iter().map(|name| format!("'_{name}'")).collect::<Vec<_>>().join(", ")
     };

@@ -1,5 +1,7 @@
 use macho::Image;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+const POINTER_BYTES: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Table {
@@ -34,6 +36,22 @@ impl Table {
             targets.insert(target);
             addr += entry_bytes;
         }
+        (!targets.is_empty()).then(|| targets.into_iter().collect())
+    }
+
+    /// Like `targets`, for a table of pointers. The pointers after it do not lead into the
+    /// function.
+    pub fn pointers(
+        self,
+        pointers: &BTreeMap<u64, u64>,
+        in_function: impl Fn(u64) -> bool,
+    ) -> Option<Vec<u64>> {
+        if self.entry_bytes != POINTER_BYTES {
+            return None;
+        }
+        let places = (self.addr..).step_by(POINTER_BYTES as usize);
+        let targets = places.map_while(|addr| pointers.get(&addr).copied());
+        let targets: BTreeSet<u64> = targets.take_while(|&target| in_function(target)).collect();
         (!targets.is_empty()).then(|| targets.into_iter().collect())
     }
 

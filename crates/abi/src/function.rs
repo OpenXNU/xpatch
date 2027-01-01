@@ -1,8 +1,11 @@
 use crate::exits::{Surroundings, leave_by_jumps};
+use crate::liveness::CALLEE_SAVED;
+use crate::saved_vectors::mark_saved_vectors;
 use crate::signatures::remove_signatures;
 use arm64::{INSN_BYTES, Reg, RegSet, Shift, SpReg, Width};
 use ir::LiftTrace;
 use isa::branch::Branch;
+use isa::float::{FloatOp, FpPrecision};
 use isa::logic::{BitOp, Logic};
 use isa::{BranchKind, Effects, Insn};
 use macho::{ExceptionTable, Send};
@@ -68,6 +71,7 @@ impl DecodedFn {
         leave_by_jumps(&mut insns, around);
         remove_signatures(&mut insns);
         remove_markers(&mut insns);
+        remove_cleared_halves(&mut insns);
         remove_saved_return_addresses(&mut insns);
         let has_async_frame = remove_async_marks(&mut insns);
         let mut landing_pads = BTreeMap::new();
@@ -109,7 +113,9 @@ impl DecodedFn {
                 isa::probe(addr, insn)
             }
         };
-        self.insns.iter().map(effects).collect()
+        let mut effects: Vec<Effects> = self.insns.iter().map(effects).collect();
+        mark_saved_vectors(&mut effects);
+        effects
     }
 
     /// The registers that are read before the first branch and hold values of the caller.
@@ -196,6 +202,19 @@ pub(crate) fn as_move(insn: Insn) -> Option<(Reg, Reg)> {
 fn remove_markers(insns: &mut [(u64, Insn)]) {
     for (_, insn) in insns {
         if as_move(*insn).is_some_and(|(to, from)| to == from) {
+            *insn = Insn::Branch(Branch::Nop);
+        }
+    }
+}
+
+/// Cryptographic code clears the upper halves of all registers. Functions only have to keep the
+/// lower ones of `v8` to `v15`, so nobody can tell the difference.
+fn remove_cleared_halves(insns: &mut [(u64, Insn)]) {
+    for (_, insn) in insns {
+        if let Insn::Float(FloatOp::FmovReg { prec: FpPrecision::Double, vd, vn }) = *insn
+            && vd == vn
+            && CALLEE_SAVED.contains(vd.into())
+        {
             *insn = Insn::Branch(Branch::Nop);
         }
     }

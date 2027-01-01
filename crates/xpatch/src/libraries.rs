@@ -1,4 +1,5 @@
-use anyhow::{Context, Result};
+use crate::assembly::join_functions;
+use anyhow::{Context, Result, ensure};
 use macho::{Cache, Image};
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,6 +8,9 @@ use std::path::{Path, PathBuf};
 /// Where the libraries are that are translated.
 pub struct Libraries {
     cache: Option<Cache>,
+    /// Libraries of macOS that are not translated. If there are none, no library of macOS is
+    /// expected to be translated.
+    native: Vec<String>,
 }
 
 pub fn file_name(path: &Path) -> Result<String> {
@@ -15,10 +19,11 @@ pub fn file_name(path: &Path) -> Result<String> {
 }
 
 impl Libraries {
-    pub fn open(cache: Option<&Path>) -> Result<Self> {
+    pub fn open(cache: Option<&Path>, native: Vec<String>) -> Result<Self> {
+        ensure!(native.is_empty() || cache.is_some(), "--native needs --cache");
         let cache =
             cache.map(|path| Cache::open(path).with_context(|| format!("open {}", path.display())));
-        Ok(Self { cache: cache.transpose()? })
+        Ok(Self { cache: cache.transpose()?, native })
     }
 
     pub fn load(&self, path: &Path) -> Result<Image> {
@@ -31,7 +36,14 @@ impl Libraries {
         };
         let mut image = image.with_context(|| format!("parse {}", path.display()))?;
         image.remove_constants(|addr, word| isa::decode(addr, word).is_ok())?;
+        image.leave_out_retain_variants();
+        join_functions(&mut image)?;
         image.share_types()?;
+        if let Some(cache) = self.cache.as_ref().filter(|_| self.has_translated_macos()) {
+            let is_native = |name: &str| self.native.iter().any(|native| native == name);
+            image.use_translated_macos(cache, is_native)?;
+            image.add_names(patch::native_name);
+        }
         Ok(image)
     }
 
@@ -44,6 +56,10 @@ impl Libraries {
             hashes.insert(start, macho::fingerprint_words(&words));
         }
         Ok((image, hashes))
+    }
+
+    pub fn has_translated_macos(&self) -> bool {
+        !self.native.is_empty()
     }
 
     pub fn names(&self) -> Result<impl Iterator<Item = &str>> {

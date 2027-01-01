@@ -10,7 +10,7 @@ use crate::objc::ObjC;
 use crate::shared_types::SharedType;
 use crate::swift::{self, Swift};
 use crate::symbols;
-use crate::symbols::is_made_by_linker;
+use crate::symbols::{Reexport, is_made_by_linker};
 use crate::thread_vars::ThreadVars;
 use object::LittleEndian;
 use object::macho::{self, MachHeader64};
@@ -85,6 +85,8 @@ pub struct Image {
     /// Where data between the functions starts, like jump tables.
     pub constants: BTreeSet<u64>,
     pub exports: BTreeMap<String, u64>,
+    pub weak_exports: BTreeSet<String>,
+    pub reexports: Vec<Reexport>,
     pub stubs: BTreeMap<u64, String>,
     pub fixups: Vec<Fixup>,
     pub has_imports: bool,
@@ -120,6 +122,8 @@ pub(crate) struct Contents<'a> {
     pub commands: Commands<'a>,
     pub functions: Vec<u64>,
     pub exports: BTreeMap<String, u64>,
+    pub weak_exports: BTreeSet<String>,
+    pub reexports: Vec<Reexport>,
     pub stubs: BTreeMap<u64, String>,
     pub fixups: Vec<Fixup>,
     pub optional_imports: BTreeSet<String>,
@@ -145,6 +149,8 @@ impl Image {
         let cmds = parse_commands(header, data, |segment| segment_content(data, segment))?;
         let functions = cmds.functions(data)?;
         let exports = cmds.regular_exports(data)?;
+        let weak_exports = symbols::weak_exports(cmds.exports(data)?)?;
+        let reexports = symbols::reexports(cmds.exports(data)?)?;
         let stubs = symbols::parse_stubs(data, &cmds.sections, cmds.symtab, cmds.dysymtab)?;
         let (fixups, optional_imports) = find_fixups(data, &cmds)?;
         let local_names = symbols::local_functions(data, cmds.symtab)?;
@@ -159,6 +165,8 @@ impl Image {
             commands: cmds,
             functions,
             exports,
+            weak_exports,
+            reexports,
             stubs,
             fixups,
             optional_imports,
@@ -276,6 +284,8 @@ impl Contents<'_> {
             functions,
             constants: BTreeSet::new(),
             exports,
+            weak_exports: self.weak_exports,
+            reexports: self.reexports,
             stubs,
             fixups,
             has_imports,

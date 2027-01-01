@@ -1,10 +1,10 @@
 use crate::func::segment_symbol;
 use crate::ret_shape::direct_symbol;
-use abi::ProgramPlan;
+use abi::{DecodedFn, ProgramPlan};
 use ir::LiftError;
 use macho::{Image, ThreadVar};
 use patch::{ENTRY_BYTES, ENTRY_TABLE};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The linker defines it as the header of the new file.
 pub const HEADER: &str = "@__dso_handle";
@@ -13,16 +13,24 @@ pub struct Addresses<'a> {
     pub image: &'a Image,
     pub functions: Vec<u64>,
     async_functions: BTreeSet<u64>,
+    /// Places inside of functions that a jump table leads to.
+    labels: BTreeSet<u64>,
 }
 
 impl<'a> Addresses<'a> {
     /// Async functions need no entry, because native code can call them directly.
-    pub fn new(image: &'a Image, pointed: &BTreeSet<u64>, program: &ProgramPlan) -> Self {
+    pub fn new(
+        image: &'a Image,
+        pointed: &BTreeSet<u64>,
+        program: &ProgramPlan,
+        decoded: &BTreeMap<u64, DecodedFn>,
+    ) -> Self {
+        let tables = decoded.values().flat_map(|f| f.jump_tables.values().flatten().copied());
         let is_async = |start: &u64| program.funcs[start].async_abi.is_some();
         let (async_functions, functions): (BTreeSet<_>, BTreeSet<_>) =
             pointed.iter().copied().partition(is_async);
         let functions = functions.into_iter().collect();
-        Self { image, functions, async_functions }
+        Self { image, functions, async_functions, labels: tables.collect() }
     }
 
     pub fn data(&self, addr: u64) -> Result<String, LiftError> {
@@ -45,6 +53,9 @@ impl<'a> Addresses<'a> {
             return self.symbol(name);
         } else if self.async_functions.contains(&addr) {
             return Ok(format!("@{}", direct_symbol(addr)));
+        }
+        if self.entry_index(addr).is_none() && self.labels.contains(&addr) {
+            return self.data(addr);
         }
         let index = self
             .entry_index(addr)

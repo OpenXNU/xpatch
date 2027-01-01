@@ -33,4 +33,5 @@ pub use objc::{Method, ObjC, Send, SendVariant};
 pub use parse::{Image, MachoError, Section, Segment, has_arm64_code};
 pub use shared_types::{SharedType, TYPE_NAME_NOT_UNIQUE};
 pub use swift::{MANGLED_PREFIX, Reference, Retain, Swift, SwiftArgs};
+pub use symbols::Reexport;
 pub use thread_vars::{ThreadVar, ThreadVars};

@@ -1,10 +1,11 @@
-/* Format strings that are objects. These functions work for `NSString` and `CFStringRef`. */
+/* Format strings that are objects. These functions work for `NSString` and `CFStringRef`, which only
+ * exist if CoreFoundation does. */
 enum { XP_UTF8 = 0x08000100 };
-extern long xp_string_length(const void *string) __asm__(SYMBOL("CFStringGetLength"));
-extern long xp_string_max_bytes(long length, unsigned encoding) __asm__(SYMBOL("CFStringGetMaximumSizeForEncoding"));
-extern bool xp_string_copy(const void *string, char *out, long bytes, unsigned encoding) __asm__(SYMBOL("CFStringGetCString"));
-extern void *xp_string_new(void *allocator, const char *text, unsigned encoding) __asm__(SYMBOL("CFStringCreateWithCString"));
-extern void *xp_string_autorelease(void *string) __asm__(SYMBOL("CFAutorelease"));
+extern long xp_string_length(const void *string) __asm__(SYMBOL("CFStringGetLength")) __attribute__((weak_import));
+extern long xp_string_max_bytes(long length, unsigned encoding) __asm__(SYMBOL("CFStringGetMaximumSizeForEncoding")) __attribute__((weak_import));
+extern bool xp_string_copy(const void *string, char *out, long bytes, unsigned encoding) __asm__(SYMBOL("CFStringGetCString")) __attribute__((weak_import));
+extern void *xp_string_new(void *allocator, const char *text, unsigned encoding) __asm__(SYMBOL("CFStringCreateWithCString")) __attribute__((weak_import));
+extern void *xp_string_autorelease(void *string) __asm__(SYMBOL("CFAutorelease")) __attribute__((weak_import));
 
 static void *xp_use_double_in_object(void *format) {
 	if (!format) return format;

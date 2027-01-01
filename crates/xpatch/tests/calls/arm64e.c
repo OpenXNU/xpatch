@@ -27,6 +27,22 @@ FUNCTION(sum_squares,
 	"mov x1, #0\n Lnext_square: cbz x0, Lsum\n madd x1, x0, x0, x1\n sub x0, x0, #1\n"
 	"b Lnext_square\n Lsum: mov x0, x1\n ret\n");
 FUNCTION(add_squares, "cbnz x0, Lnext_square\n b Lsum\n");
+
+/* A table of pointers instead of distances. */
+FUNCTION(pointer_switch,
+	"adrp x8, Ltargets@PAGE\n add x8, x8, Ltargets@PAGEOFF\n and x9, x0, #1\n"
+	"ldr x9, [x8, x9, lsl #3]\n br x9\n"
+	"Leven: lsl x0, x0, #1\n ret\n Lodd: neg x0, x0\n ret\n");
+__asm__(".section __DATA,__const\n.p2align 3\nLtargets: .quad Leven, Lodd\n.text\n");
+
+/* The label looks like a second function. The code also uses all bits of v8, and saves it. */
+FUNCTION(label_in_frame,
+	"sub sp, sp, #32\n mov x9, sp\n str q8, [x9, #16]\n str x0, [sp]\n"
+	"movi v8.2d, #0\n mov x1, #0\n"
+	"_label_in_frame_loop: ldr x2, [sp]\n add x1, x1, x2\n sub x2, x2, #1\n str x2, [sp]\n"
+	"cbnz x2, _label_in_frame_loop\n"
+	"ins v8.d[1], x1\n mov x0, v8.d[1]\n fmov d8, d8\n"
+	"ldr q8, [sp, #16]\n add sp, sp, #32\n ret\n");
 #else
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }
 long load_signed(const long *p) { return *p; }
@@ -34,4 +50,6 @@ static long squares(long n, long sum) { return n ? squares(n - 1, sum + n * n) :
 long sum_squares_after(long n) { return squares(n + 1, 0); }
 long sum_squares(long n) { return squares(n, 0); }
 long add_squares(long n, long sum) { return squares(n, sum); }
+long pointer_switch(long n) { return n & 1 ? -n : n * 2; }
+long label_in_frame(long n) { return n * (n + 1) / 2; }
 #endif

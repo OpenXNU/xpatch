@@ -1,6 +1,6 @@
-use crate::frame::PlanError;
 use crate::function::{COPY_START, DecodedFn};
 use crate::liveness::Outside;
+use crate::plan_error::PlanError;
 use arm64::INSN_BYTES;
 use isa::branch::Branch;
 use isa::{BranchKind, Effects, Insn};

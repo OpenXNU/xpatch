@@ -5,7 +5,8 @@ use crate::swift::{self, MANGLED_PREFIX, WITNESS_SUFFIX};
 use object::LittleEndian;
 use object::ReadRef;
 use object::macho::{
-    self, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64, SymtabCommand,
+    self, BindDylib, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64,
+    SymtabCommand,
 };
 use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +49,54 @@ pub(crate) fn exports_trie<'a>(
         (None, Some(info)) => Some(info.exports_trie(LittleEndian, data)?),
         (None, None) => None,
     })
+}
+
+/// A function or variable that a library offers, although it is in another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reexport {
+    pub name: String,
+    pub library: BindDylib,
+    pub original: String,
+}
+
+impl Reexport {
+    #[must_use]
+    pub fn is_renamed(&self) -> bool {
+        self.name != self.original
+    }
+}
+
+pub(crate) fn reexports(
+    symbols: Option<ExportsTrieIterator<'_>>,
+) -> Result<Vec<Reexport>, MachoError> {
+    let mut out = Vec::new();
+    for symbol in symbols.into_iter().flatten() {
+        let symbol = symbol?;
+        if let ExportData::Reexport { dylib_ordinal, import_name } = *symbol.data() {
+            let name = symbol_name(symbol.name())?;
+            let original = symbol_name(import_name)?;
+            let original = if original.is_empty() { name.clone() } else { original };
+            let library = i32::try_from(dylib_ordinal)
+                .map_err(|_| MachoError::invalid("unknown library number"))?;
+            out.push(Reexport { name, library: BindDylib(library), original });
+        }
+    }
+    Ok(out)
+}
+
+/// Names of which every library can have a copy. All of them use the first one.
+pub(crate) fn weak_exports(
+    symbols: Option<ExportsTrieIterator<'_>>,
+) -> Result<BTreeSet<String>, MachoError> {
+    let mut out = BTreeSet::new();
+    for symbol in symbols.into_iter().flatten() {
+        let symbol = symbol?;
+        let is_regular = matches!(symbol.data(), ExportData::Regular { .. });
+        if is_regular && symbol.flags().0 & macho::EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION.0 != 0 {
+            out.insert(symbol_name(symbol.name())?);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn regular_exports(

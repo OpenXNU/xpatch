@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod assembly;
 mod build;
 mod bundle;
 mod decode;
 mod jobs;
 mod libcxx;
 mod libraries;
+mod linked_file;
 mod linker;
 mod match_patch;
 mod method_types;
@@ -32,6 +34,10 @@ struct Cli {
     /// Read libraries of macOS from this shared cache, by the names that programs use for them
     #[arg(long, global = true, value_name = "FILE")]
     cache: Option<PathBuf>,
+    /// The path of a library in the shared cache that is not translated, can be repeated. All
+    /// others are expected to be translated too, and are called with the registers of arm64
+    #[arg(long, global = true, value_name = "LIBRARY")]
+    native_library: Vec<String>,
     #[command(subcommand)]
     cmd: Command,
 }
@@ -124,7 +130,7 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let files = Libraries::open(cli.cache.as_deref())?;
+    let files = Libraries::open(cli.cache.as_deref(), cli.native_library)?;
     match cli.cmd {
         Command::List { library } => build::cmd_list(&files, library.as_deref()),
         Command::NewPatch { library, function, name, patch_dir } => {

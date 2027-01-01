@@ -216,6 +216,7 @@ You can pass function pointers to a patch or return them. If the type of the poi
 * `--header <file>`: read export and import prototypes from a specific C header instead of `signatures.h`.
 * `--types-from <library>`: read the types of [Objective-C methods](#objective-c) from another library. Can be repeated.
 * `--call-undeclared`: call functions of macOS that are not [declared](#signatures) instead of stopping.
+* `--native-library <library>`: a library of the shared cache that is not translated, by its path in macOS. Can be repeated. Use this to translate macOS itself: all other libraries of the cache are then expected to be translated too, and are called directly.
 * `--libcxx <library>`: use a [translated libc++](#c) for C++ code.
 * `--no-lto`: disable link-time optimization.
 * `--jobs <n>`: the number of threads. By default, xpatch uses one for each core. The library does not depend on it.

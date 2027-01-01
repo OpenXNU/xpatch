@@ -1,3 +1,6 @@
+/// Functions of macOS that are declared in `INTRINSIC_DECLS`.
+pub const DECLARED_FUNCTIONS: [&str; 1] = ["mach_absolute_time"];
+
 pub const INTRINSIC_DECLS: &str = concat!(
     "\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)

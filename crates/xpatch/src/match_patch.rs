@@ -22,6 +22,8 @@ pub struct Prepared {
     pub untyped_exports: BTreeMap<String, u64>,
     /// Functions of other translated files, by the address of their stub.
     pub shared_imports: BTreeMap<u64, String>,
+    /// The ones of them that never return.
+    pub noreturn: BTreeSet<u64>,
     /// Undeclared functions of macOS, by the address of their stub.
     pub guessed_imports: BTreeMap<u64, String>,
     pub unexported: BTreeMap<u64, String>,
@@ -52,7 +54,13 @@ pub fn prepare(
     use_x86_64_names(&mut image);
     let mut needed = typed_functions(&image, &places);
     let header = patch::find_header(compiler, types.header.as_deref())?;
-    let header = add_system_declarations(compiler, header.as_deref(), &image, &places)?;
+    let header = add_system_declarations(
+        compiler,
+        header.as_deref(),
+        &image,
+        &places,
+        libraries.has_translated_macos(),
+    )?;
     let messages = find_messages(compiler, header, &image, libraries, lib_path, &types.types_from)?;
     needed.extend(messages.functions().into_iter().chain(messages.methods.values()).cloned());
     let mut unexported: BTreeMap<u64, String> =
@@ -62,13 +70,22 @@ pub fn prepare(
     let optional = optional_types(&image, &needed, &patches, types.call_undeclared);
     let names = Names { needed: &needed, optional: &optional, unexported: &names };
     let abis = patch::resolve_abis(compiler, messages.header.as_deref(), &patches, &names, &sends)?;
-    let is_undeclared = |name: &str| optional.contains(name) && !abis.funcs.contains_key(name);
+    // The header of macOS declares functions whose arguments are only known to their callers.
+    let may_be_unknown =
+        |name: &str| libraries.has_translated_macos() && image.exports.contains_key(name);
+    let is_declared = |name: &str| {
+        let abi = abis.funcs.get(name);
+        abi.is_some_and(|abi| !may_be_unknown(name) || abi.has_known_args())
+    };
+    let is_undeclared = |name: &str| optional.contains(name) && !is_declared(name);
     let (undeclared, places) =
         places.into_iter().partition::<BTreeMap<_, _>, _>(|(name, _)| is_undeclared(name));
     untyped_exports.extend(undeclared);
     let imports = image.stubs.clone().into_iter().filter(|(_, name)| is_undeclared(name));
-    let (shared_imports, guessed_imports) =
+    let (shared_imports, guessed_imports): (BTreeMap<_, _>, _) =
         imports.partition(|(_, name)| image.foreign_imports.contains(name));
+    let never_returns = |&(_, name): &(&u64, &String)| patch::is_noreturn(name);
+    let noreturn = shared_imports.iter().filter(never_returns).map(|(&addr, _)| addr).collect();
     add_typed_sends(&mut image, &messages);
     let named: BTreeSet<u64> = places.values().copied().collect();
     unexported.retain(|start, name| abis.funcs.contains_key(name) && !named.contains(start));
@@ -85,6 +102,7 @@ pub fn prepare(
         hashes: fps,
         untyped_exports,
         shared_imports,
+        noreturn,
         guessed_imports,
         unexported,
         patches,
@@ -137,11 +155,14 @@ fn add_system_declarations(
     header: Option<&Path>,
     image: &Image,
     places: &BTreeMap<String, u64>,
+    is_macos: bool,
 ) -> Result<Option<PathBuf>> {
     let from_macos =
         |name: &&String| !places.contains_key(*name) && !image.foreign_imports.contains(*name);
+    // Native libraries call the functions of translated ones.
+    let own = places.keys().filter(|_| is_macos);
     let own_main = image.exports.keys().filter(|name| image.is_main(name));
-    let imports = image.stubs.values().filter(from_macos).chain(own_main).collect();
+    let imports = image.stubs.values().filter(from_macos).chain(own_main).chain(own).collect();
     let methods = image.objc.methods.iter().filter(|method| method.function.is_some());
     let own: BTreeSet<&String> = methods.map(|method| &method.selector).collect();
     let selectors = image.objc.selectors.values().filter(|name| !own.contains(name)).collect();

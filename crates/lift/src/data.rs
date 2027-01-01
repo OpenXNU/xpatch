@@ -3,7 +3,7 @@ use crate::exceptions::{emit_type_infos, used_symbols};
 use crate::func::segment_symbol;
 use core::fmt::Write as _;
 use core::ops::Range;
-use ir::{IrBuilder, LiftError};
+use ir::{DECLARED_FUNCTIONS, IrBuilder, LiftError};
 use macho::{Fixup, Image, Reference, Segment, SharedType, TYPE_NAME_NOT_UNIQUE, ThreadVar};
 use patch::{ENTRY_TABLE, TEXT_SYMBOL, lazy_flag_symbol, lazy_pointers_symbol};
 use std::collections::{BTreeMap, BTreeSet};
@@ -126,6 +126,8 @@ fn emit_externals(
     function_pointers: &BTreeSet<u64>,
     called: &BTreeSet<&str>,
 ) {
+    let retains = image.retain_stubs();
+    let retains: BTreeSet<&str> = retains.values().map(|retain| retain.function).collect();
     let personalities = image.exceptions.values().map(|table| &table.personality);
     let personalities: BTreeSet<&String> = personalities.collect();
     let is_personality = |name: &str| personalities.iter().any(|&other| other == name);
@@ -145,7 +147,8 @@ fn emit_externals(
     let own: BTreeSet<&str> = image.exports.keys().chain(types).map(String::as_str).collect();
     for name in names {
         let symbol = external_symbol(name);
-        if own.contains(name) && !is_personality(name) {
+        let is_own = own.contains(name) && !is_personality(name) && !retains.contains(name);
+        if is_own || DECLARED_FUNCTIONS.contains(&name) {
             continue;
         }
         let linkage =

@@ -1,30 +1,16 @@
 use crate::frame_index::find_indexed_accesses;
 use crate::function::{DecodedFn, falls_through};
 use crate::liveness::{CALLEE_SAVED, EntryAbi};
+use crate::plan_error::PlanError;
 use crate::saved_stack::SavedStack;
 use crate::stack_args::{OutgoingSlots, StackSlots, incoming_slots};
 use arm64::{PhysReg, SpReg};
 use ir::{ByteRange, LiftTrace};
 use isa::{BranchKind, Effects};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use thiserror::Error;
 
 pub const STACK_ALIGN: u64 = 16;
 const MAX_FRAME_BYTES: u64 = 1 << 20;
-
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("{addr:#x}: {reason}")]
-pub struct PlanError {
-    pub addr: u64,
-    pub reason: String,
-}
-
-impl PlanError {
-    #[must_use]
-    pub fn new(addr: u64, reason: impl Into<String>) -> Self {
-        Self { addr, reason: reason.into() }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub(crate) struct FrameInfo {
@@ -72,6 +58,28 @@ pub fn uses_caller_stack(f: &DecodedFn) -> bool {
     let mut walk = FrameWalk::new(f, &effects, None, &noreturn);
     // If it stops early, that is often because of an address that is probably an argument.
     walk.run().is_err() || walk.highest > 0 || !walk.unclear.is_empty()
+}
+
+/// The functions that this one continues in without freeing its stack frame.
+#[must_use]
+pub fn continues_in(f: &DecodedFn) -> Vec<u64> {
+    if f.insns.is_empty() {
+        return Vec::new();
+    }
+    let effects = f.effects();
+    let noreturn = BTreeSet::new();
+    // Async functions can do this, so their exits are recorded.
+    let mut walk = FrameWalk { is_async: true, ..FrameWalk::new(f, &effects, None, &noreturn) };
+    if walk.run().is_err() {
+        return Vec::new();
+    }
+    let exits = walk.exits.iter().filter(|&(_, &sp)| sp < 0);
+    let branches = exits.filter_map(|(addr, _)| Some(effects[*walk.index.get(addr)?].branch));
+    let targets = branches.filter_map(|branch| match branch {
+        BranchKind::Jump(target) => Some(target),
+        _ => None,
+    });
+    targets.collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -296,7 +304,9 @@ impl<'a> FrameWalk<'a> {
                 self.highest = self.highest.max(sp);
             }
             Some(sp) if leaves && sp != 0 => {
-                let reason = format!("unbalanced stack pointer at exit ({sp})");
+                let start = self.f.start;
+                let reason =
+                    format!("unbalanced stack pointer at exit ({sp}) of function {start:#x}");
                 return Err(PlanError::new(addr, reason));
             }
             _ => {}

@@ -1,8 +1,8 @@
 use crate::parse::MachoError;
 use object::LittleEndian;
 use object::macho::{
-    BindDylib, FileType, LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LoadCommandType,
-    MH_BUNDLE, MH_DYLIB, MH_EXECUTE,
+    BindDylib, FileType, LC_ID_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB,
+    LoadCommandType, MH_BUNDLE, MH_DYLIB, MH_EXECUTE,
 };
 use object::read::macho::{LoadCommandData, LoadCommandVariant};
 
@@ -26,6 +26,8 @@ pub enum LinkKind {
     Optional,
     /// Users of this library can also use the functions of the other one.
     Exported,
+    /// The other library needs this one too, so it is initialized later.
+    Upward,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,7 @@ fn link_kind(command: LoadCommandType) -> LinkKind {
     match command {
         LC_LOAD_WEAK_DYLIB => LinkKind::Optional,
         LC_REEXPORT_DYLIB => LinkKind::Exported,
+        LC_LOAD_UPWARD_DYLIB => LinkKind::Upward,
         _ => LinkKind::Required,
     }
 }

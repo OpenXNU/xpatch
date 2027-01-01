@@ -16,7 +16,7 @@ pub use builder::{Half, IrBuilder, Label};
 pub use env::{LiftEnv, MemAccess, Resolver};
 pub use error::LiftError;
 pub use flags::Flags;
-pub use intrinsics::INTRINSIC_DECLS;
+pub use intrinsics::{DECLARED_FUNCTIONS, INTRINSIC_DECLS};
 pub use slot::{Flag, Slot};
 pub use trace::{AddressCopy, BaseAccess, ByteRange, LiftTrace, SpUse};
 pub use types::{IrType, ScalarTy};

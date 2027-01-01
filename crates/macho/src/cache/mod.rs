@@ -8,6 +8,7 @@ mod exports;
 mod file;
 mod objc;
 mod thread_vars;
+mod translated;
 
 pub use file::Cache;
 
@@ -36,6 +37,8 @@ impl Image {
         let data = cache.part(linkedit)?;
         let mut functions = commands.functions(data)?;
         let exports = commands.regular_exports(data)?;
+        let weak_exports = symbols::weak_exports(commands.exports(data)?)?;
+        let reexports = symbols::reexports(commands.exports(data)?)?;
         let local_names = symbols::local_functions(data, commands.symtab)?;
         let mut imports = cache.imports(commands.symtab, linkedit, &commands.linkage.libraries)?;
 
@@ -63,6 +66,8 @@ impl Image {
             commands,
             functions,
             exports,
+            weak_exports,
+            reexports,
             stubs,
             fixups: borrowed.fixups,
             optional_imports: imports.optional,

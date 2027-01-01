@@ -121,6 +121,7 @@ pub fn lift(insn: VecStruct, env: &mut LiftEnv) {
     }
     let total_bytes = match insn.kind {
         VecStructKind::Multi { nregs, stride, q } => {
+            note_transfer(env, insn, nregs);
             lift_multi(env, insn, base, nregs, stride, q);
             u64::from(nregs) * if q { 16 } else { 8 }
         }
@@ -138,11 +139,25 @@ pub fn lift(insn: VecStruct, env: &mut LiftEnv) {
         PostInc::Imm => {
             let nb = env.ir.binop(BinOp::Add, IrType::I64, base, total_bytes as i64);
             env.write_sp_or_gp(insn.rn, Width::X64, nb);
+            if insn.rn.is_sp() {
+                env.trace.sp.delta = Some(total_bytes as i64);
+            }
         }
         PostInc::Reg(rm) => {
             let delta = env.read_gp(rm, Width::X64);
             let nb = env.ir.binop(BinOp::Add, IrType::I64, base, delta);
             env.write_sp_or_gp(insn.rn, Width::X64, nb);
+        }
+    }
+}
+
+/// Assembly saves several registers at once.
+fn note_transfer(env: &mut LiftEnv, insn: VecStruct, nregs: u8) {
+    if insn.rn.is_sp() {
+        let sp = &mut env.trace.sp;
+        let regs = if insn.load { &mut sp.restored } else { &mut sp.spilled };
+        for i in 0..nregs {
+            regs.insert(VecReg::from_bits(u32::from(insn.vt.index() + i) & 31));
         }
     }
 }

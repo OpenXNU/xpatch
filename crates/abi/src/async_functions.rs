@@ -1,11 +1,12 @@
 use crate::function::DecodedFn;
 use crate::register_use::{Use, spread};
 use arm64::PhysReg;
-use isa::Effects;
+use isa::{BranchKind, Effects};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An async function gets its context here. For other functions it belongs to the caller.
 const CONTEXT: PhysReg = PhysReg::Gp(22);
+
 /// Finds all async functions. The compiler does not list the small ones that it adds itself.
 pub(crate) fn find_async_functions(
     funcs: &BTreeMap<u64, DecodedFn>,
@@ -19,11 +20,28 @@ pub(crate) fn find_async_functions(
         .map(|f| f.start)
         .collect();
     let others = funcs.values().filter(|f| !found.contains(&f.start));
-    let uses: BTreeMap<u64, Use> =
-        others.map(|f| (f.start, Use::new(f, &effects[&f.start], CONTEXT))).collect();
+    let uses: BTreeMap<u64, Use> = others
+        .map(|f| {
+            let effects = &effects[&f.start];
+            let mut used = Use::new(f, effects, CONTEXT);
+            // Some functions of the Swift runtime get their context as an argument.
+            used.jumps.extend(tail_calls(f, effects));
+            (f.start, used)
+        })
+        .collect();
     spread(&mut found, &uses, |used, is_async| {
         used.is_read
             || used.jumps.iter().any(|target| imported.contains(target) || is_async(target))
     });
     found
+}
+
+/// Only async functions can jump to other ones, because those need a context of their own.
+fn tail_calls(f: &DecodedFn, effects: &[Effects]) -> BTreeSet<u64> {
+    let index = f.index();
+    let jumps = f.insns.iter().zip(effects).filter_map(|(&(addr, _), effects)| {
+        let is_jump = matches!(effects.branch, BranchKind::Jump(_));
+        is_jump.then(|| f.jump_targets(addr, effects.branch))
+    });
+    jumps.flatten().filter(|target| !index.contains_key(target)).collect()
 }

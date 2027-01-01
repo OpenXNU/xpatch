@@ -130,22 +130,32 @@ impl Cache {
         name: &str,
         seen: &mut BTreeSet<String>,
     ) -> Result<Option<u64>, MachoError> {
+        Ok(self.find_definition(library, name, seen)?.map(|(_, addr)| addr))
+    }
+
+    /// Also returns the name of the library that the function or variable is in.
+    pub(super) fn find_definition(
+        &self,
+        library: &str,
+        name: &str,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<Option<(String, u64)>, MachoError> {
         if !self.contains(library) || !seen.insert(library.to_string()) {
             return Ok(None);
         }
         let found = self.library(library)?;
         match found.exports.get(name) {
-            Some(Export::Here(addr)) => return Ok(Some(*addr)),
+            Some(Export::Here(addr)) => return Ok(Some((library.to_string(), *addr))),
             Some(Export::Other(number, name)) => {
                 let other = number.checked_sub(1).and_then(|index| found.linked.get(index));
                 let other = other.ok_or_else(|| MachoError::invalid("unknown library number"))?;
-                return self.find_export(&other.name, name, &mut BTreeSet::new());
+                return self.find_definition(&other.name, name, &mut BTreeSet::new());
             }
             None => {}
         }
         for other in found.linked.iter().filter(|other| other.kind == LinkKind::Exported) {
-            if let Some(addr) = self.find_export(&other.name, name, seen)? {
-                return Ok(Some(addr));
+            if let Some(found) = self.find_definition(&other.name, name, seen)? {
+                return Ok(Some(found));
             }
         }
         Ok(None)

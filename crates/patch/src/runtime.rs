@@ -1,7 +1,7 @@
 use crate::cpu::{ENTRY_BYTES, ENTRY_MARK, ENTRY_TABLE, TEXT_SYMBOL, X86_64_LAYOUT};
 use crate::glue::GlueRequest;
 use core::fmt::Write as _;
-use macho::LazyLibrary;
+use macho::{LazyLibrary, Reexport};
 
 const SYMBOL_H: &str = include_str!("symbol.h");
 const RUNTIME_C: &str = include_str!("runtime.c");
@@ -104,7 +104,7 @@ pub fn lazy_pointers_symbol(library: usize) -> String {
 
 /// The table is in its own file, because relative pointers to it only work in the same object. The
 /// code in front of it returns the functions that take the registers of arm64.
-pub fn emit_entries_c(entries: &[Entry]) -> String {
+pub fn emit_entries_c(entries: &[Entry], renamed: &[&Reexport]) -> String {
     let mut out = String::from(SYMBOL_H);
     let _ = writeln!(
         out,
@@ -121,6 +121,13 @@ pub fn emit_entries_c(entries: &[Entry]) -> String {
         let _ = writeln!(
             out,
             "\t\"movl ${i}, %r11d\\njmp.d32 \" SYMBOL(\"{target}\") \"\\n.ascii \\\"{ENTRY_MARK}\\\"\\n\""
+        );
+    }
+    for Reexport { name, original, .. } in renamed {
+        let _ = writeln!(
+            out,
+            "\t\".globl \" SYMBOL(\"{name}\") \"\\n\" SYMBOL(\"{name}\") \":\\n\"\n\
+             \t\"jmp \" SYMBOL(\"{original}\") \"\\n\""
         );
     }
     out.push_str(");\n");

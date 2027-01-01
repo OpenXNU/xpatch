@@ -68,6 +68,7 @@ fn translate(
         unexported: &prep.unexported,
         untyped: &prep.untyped_exports,
         shared: &prep.shared_imports,
+        noreturn: &prep.noreturn,
         guessed: &prep.guessed_imports,
     };
     let lifted = lift::emit_module(
@@ -98,7 +99,10 @@ fn translate(
         lazy_libraries: &prep.image.lazy_libraries,
         uses_fenv: prep.image.imports().iter().any(|name| patch::is_fenv(name)),
     });
-    let entries = patch::emit_entries_c(&lifted.entries);
+    let entries = {
+        let renamed = prep.image.reexports.iter().filter(|reexport| reexport.is_renamed());
+        patch::emit_entries_c(&lifted.entries, &renamed.collect::<Vec<_>>())
+    };
     Ok(Translated { prep, lifted, glue, entries })
 }
 

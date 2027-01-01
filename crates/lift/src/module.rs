@@ -12,8 +12,8 @@ use arm64::RegSet;
 use ir::{INTRINSIC_DECLS, IrBuilder, LiftError};
 use macho::{Image, Retain, Send};
 use patch::{
-    Arm64Layout, CALL_POINTER, Entry, Export, LAZY_LOAD, PatchSpec, ResolvedAbis, TypeKind,
-    native_symbol, original_symbol, translated_symbol,
+    Arm64Layout, CALL_POINTER, Entry, Export, LAZY_LOAD, PatchSpec, ResolvedAbis, native_symbol,
+    original_symbol, translated_symbol,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +46,8 @@ pub struct Callable<'a> {
     pub untyped: &'a BTreeMap<String, u64>,
     /// Functions of other translated files whose types are not known, by the address of the stub.
     pub shared: &'a BTreeMap<u64, String>,
+    /// The ones of them that never return.
+    pub noreturn: &'a BTreeSet<u64>,
     /// Functions of macOS whose types are not known, by the address of the stub.
     pub guessed: &'a BTreeMap<u64, String>,
 }
@@ -70,12 +72,13 @@ pub fn emit_module(
         entries: &entry_abis,
         natives: &native_regs,
         untyped: &untyped,
+        noreturn: callable.noreturn,
         convention,
         swift: &swift,
     };
     let ModulePlan { program, function_pointers, pointed, unknown_selectors } =
         plan_module(image, decoded, &outside, &callable.untyped.values().copied().collect())?;
-    let addresses = Addresses::new(image, &pointed, &program);
+    let addresses = Addresses::new(image, &pointed, &program, decoded);
 
     let mut ir = emit_header(cpu_attributes);
     emit_data(&mut ir, image, &addresses, &function_pointers, &called)?;
@@ -172,9 +175,8 @@ fn collect_entry_abis(
         let Some(abi) = abis.funcs.get(name) else {
             return Err(LiftError::new(addr, format!("missing signature for export '{name}'")));
         };
-        let has_optional = abi.declaration.variadic || abi.types.params.contains(&TypeKind::VaList);
         let is_replaced = patches.get(name).is_some_and(|patch| !patch.calls_original);
-        if has_optional && !is_replaced && abi.optional_args.is_none() {
+        if !is_replaced && !abi.has_known_args() {
             let reason = "variadic arguments of unknown types";
             return Err(LiftError::new(addr, format!("{name}: {reason}")));
         }

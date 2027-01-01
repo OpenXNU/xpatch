@@ -45,6 +45,14 @@ impl NativeAbi {
         }
     }
 
+    /// Whether code that calls the function can pass all arguments.
+    #[must_use]
+    pub fn has_known_args(&self) -> bool {
+        let has_optional =
+            self.declaration.variadic || self.types.params.contains(&TypeKind::VaList);
+        !has_optional || self.optional_args.is_some()
+    }
+
     #[must_use]
     pub fn is_simple(&self) -> bool {
         let is_simple =

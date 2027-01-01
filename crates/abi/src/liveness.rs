@@ -3,10 +3,11 @@ use crate::async_functions::find_async_functions;
 use crate::call_slots::set_stack_slots;
 use crate::direct_calls::{Calls, find_calls};
 use crate::exits::check_targets;
-use crate::frame::{self, PlanError};
+use crate::frame;
 use crate::function::DecodedFn;
 use crate::indirect::possible_args;
 use crate::noreturn::find_noreturn;
+use crate::plan_error::PlanError;
 use crate::register_use::find_users;
 use crate::registers::summarize_registers;
 use crate::solve::iterate_liveness;
@@ -72,6 +73,8 @@ pub struct Outside<'a> {
     pub natives: &'a BTreeMap<u64, NativeCallRegs>,
     /// Functions that are called like an unknown pointer.
     pub untyped: &'a BTreeMap<u64, String>,
+    /// The ones of them that never return.
+    pub noreturn: &'a BTreeSet<u64>,
     pub convention: Convention,
     pub swift: &'a SwiftFunctions,
 }
@@ -218,6 +221,7 @@ pub fn plan_program(
     let Outside { natives: native_targets, untyped, convention, .. } = *outside;
     let effects = find_effects(funcs, untyped);
     let natives = native_targets.iter().filter(|(_, n)| n.noreturn).map(|(&addr, _)| addr);
+    let natives = natives.chain(outside.noreturn.iter().copied());
     let noreturn = find_noreturn(funcs, &effects, natives.collect());
     let async_functions = find_async_functions(
         funcs,

@@ -138,8 +138,14 @@ pub(crate) fn read(
     }
     if has_swift {
         metadata.find_async_functions(sections, functions, &mut swift)?;
+        let runtime = exports.iter().filter(|(name, _)| is_async_runtime(name));
+        swift.async_functions.extend(runtime.map(|(_, &addr)| addr));
     }
     Ok(Swift { references: metadata.refs.found, witnesses: metadata.witnesses, ..swift })
+}
+
+fn is_async_runtime(name: &str) -> bool {
+    ASYNC_RUNTIME.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Finds public enums of an `x86_64` library whose values are different in translated code.
@@ -197,7 +203,7 @@ impl Image {
         let is_async = |name: &str| {
             let is_mangled = name.starts_with(MANGLED_PREFIX);
             is_mangled && ASYNC_TYPES.iter().any(|suffix| name.contains(suffix))
-                || ASYNC_RUNTIME.iter().any(|prefix| name.starts_with(prefix))
+                || is_async_runtime(name)
         };
         self.stubs.iter().filter(|(_, name)| is_async(name)).map(|(&addr, _)| addr).collect()
     }
@@ -217,10 +223,7 @@ impl Image {
         let witnesses = witnesses.iter().filter(|(_, name)| !is_closure(name));
         let witnesses = witnesses.map(|(&addr, name)| (addr, name.as_str()));
         let named = witnesses.chain(functions).chain(stubs).chain(self.named_methods());
-        let runtime = self
-            .stubs
-            .iter()
-            .filter(|(_, name)| ASYNC_RUNTIME.iter().any(|prefix| name.starts_with(prefix)));
+        let runtime = self.stubs.iter().filter(|(_, name)| is_async_runtime(name));
         let runtime = runtime.map(|(&addr, _)| {
             (addr, SwiftArgs { sizes: vec![RUNTIME_ARGS.to_vec()], ..SwiftArgs::default() })
         });
