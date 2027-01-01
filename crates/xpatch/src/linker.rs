@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use macho::{FileKind, Fixup, Image, LinkKind, LinkedLibrary, Section, ThreadVar};
 use object::macho::{S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, SEG_TEXT};
 use patch::Compiler;
-use patch::compiler::{MACOS_VERSION, find_tool, run};
+use patch::compiler::{MACOS_VERSION, X86_64_TARGET, find_tool, run};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,7 +50,8 @@ pub fn link(
     opts: &BuildOpts,
 ) -> Result<()> {
     let image = output.image;
-    run(link_command(compiler, output, opts)?.args(objects).arg("-o").arg(out))?;
+    let numbers = absolute_symbols(compiler, image)?;
+    run(link_command(compiler, output, opts)?.args(objects).args(numbers).arg("-o").arg(out))?;
     let is_upward = |library: &LinkedLibrary| library.kind == LinkKind::Upward;
     let has_upward = image.linkage.libraries.iter().any(is_upward);
     if has_upward || !image.weak_exports.is_empty() || has_runtime_sections(image) {
@@ -71,6 +72,20 @@ pub fn link(
     Ok(())
 }
 
+fn absolute_symbols(compiler: &Compiler, image: &Image) -> Result<Option<PathBuf>> {
+    if image.absolute_exports.is_empty() {
+        return Ok(None);
+    }
+    let symbols = image.absolute_exports.iter();
+    let code: String = symbols
+        .map(|(name, value)| format!(".globl \"_{name}\"\n\"_{name}\" = {value:#x}\n"))
+        .collect();
+    let (source, object) = (compiler.tmp.join("numbers.s"), compiler.tmp.join("numbers.o"));
+    fs::write(&source, code).context("write assembly file")?;
+    run(compiler.clang(X86_64_TARGET).arg("-c").arg(&source).arg("-o").arg(&object))?;
+    Ok(Some(object))
+}
+
 fn has_runtime_sections(image: &Image) -> bool {
     image.segments.iter().any(|segment| image.runtime_sections(&segment.name).next().is_some())
 }
@@ -84,7 +99,13 @@ pub fn link_command(
     let types = image.shared_types.values().map(|ty| &ty.symbol);
     let reexports = image.reexports.iter().filter(|reexport| reexport.is_renamed());
     let reexports = reexports.map(|reexport| &reexport.name);
-    let names = image.exports.keys().chain(shared_exports).chain(types).chain(reexports);
+    let names = image
+        .exports
+        .keys()
+        .chain(image.absolute_exports.keys())
+        .chain(shared_exports)
+        .chain(types)
+        .chain(reexports);
     let symbols: String = names.map(|name| format!("_{name}\n")).collect();
     fs::write(&exports, symbols).context("write export list")?;
 

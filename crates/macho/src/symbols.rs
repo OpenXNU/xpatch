@@ -117,6 +117,21 @@ pub(crate) fn regular_exports(
     Ok(out)
 }
 
+pub(crate) fn absolute_exports(
+    symbols: Option<ExportsTrieIterator<'_>>,
+) -> Result<BTreeMap<String, u64>, MachoError> {
+    let mut out = BTreeMap::new();
+    for sym in symbols.into_iter().flatten() {
+        let sym = sym?;
+        if let (macho::EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, ExportData::Regular { address }) =
+            (sym.flags().kind(), sym.data())
+        {
+            out.insert(symbol_name(sym.name())?, *address);
+        }
+    }
+    Ok(out)
+}
+
 /// The stubs of functions that have several variants.
 pub(crate) fn with_resolvers(
     symbols: Option<ExportsTrieIterator<'_>>,

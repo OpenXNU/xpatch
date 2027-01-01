@@ -44,6 +44,7 @@ impl Image {
         let resolved = symbols::with_resolvers(commands.exports(data)?, commands.text_base)?;
         exports.extend(cache.resolved_exports(resolved, &functions)?);
         let weak_exports = symbols::weak_exports(commands.exports(data)?)?;
+        let absolute_exports = symbols::absolute_exports(commands.exports(data)?)?;
         let reexports = symbols::reexports(commands.exports(data)?)?;
         let local_names = symbols::local_functions(data, commands.symtab)?;
         let mut imports = cache.imports(commands.symtab, linkedit, &commands.linkage.libraries)?;
@@ -80,6 +81,7 @@ impl Image {
             functions,
             exports,
             weak_exports,
+            absolute_exports,
             reexports,
             stubs,
             fixups: borrowed.fixups,

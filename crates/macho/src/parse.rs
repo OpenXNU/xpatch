@@ -88,6 +88,8 @@ pub struct Image {
     pub constants: BTreeSet<u64>,
     pub exports: BTreeMap<String, u64>,
     pub weak_exports: BTreeSet<String>,
+    /// Numbers that have a name instead of an address.
+    pub absolute_exports: BTreeMap<String, u64>,
     pub reexports: Vec<Reexport>,
     pub stubs: BTreeMap<u64, String>,
     /// Stubs of the function that touches the pages of large stack frames, and pointers to it.
@@ -127,6 +129,7 @@ pub(crate) struct Contents<'a> {
     pub functions: Vec<u64>,
     pub exports: BTreeMap<String, u64>,
     pub weak_exports: BTreeSet<String>,
+    pub absolute_exports: BTreeMap<String, u64>,
     pub reexports: Vec<Reexport>,
     pub stubs: BTreeMap<u64, String>,
     pub fixups: Vec<Fixup>,
@@ -154,6 +157,7 @@ impl Image {
         let functions = cmds.functions(data)?;
         let exports = cmds.regular_exports(data)?;
         let weak_exports = symbols::weak_exports(cmds.exports(data)?)?;
+        let absolute_exports = symbols::absolute_exports(cmds.exports(data)?)?;
         let reexports = symbols::reexports(cmds.exports(data)?)?;
         let stubs = symbols::parse_stubs(data, &cmds.sections, cmds.symtab, cmds.dysymtab)?;
         let (fixups, optional_imports) = find_fixups(data, &cmds)?;
@@ -170,6 +174,7 @@ impl Image {
             functions,
             exports,
             weak_exports,
+            absolute_exports,
             reexports,
             stubs,
             fixups,
@@ -320,6 +325,7 @@ impl Contents<'_> {
             constants: BTreeSet::new(),
             exports,
             weak_exports: self.weak_exports,
+            absolute_exports: self.absolute_exports,
             reexports: self.reexports,
             stubs,
             stack_checks: BTreeSet::new(),

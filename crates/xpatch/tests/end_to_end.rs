@@ -163,6 +163,29 @@ fn reads_arm64_from_universal_files() {
 }
 
 #[test]
+fn exported_numbers_keep_their_value() {
+    let directory = tempfile::tempdir().unwrap();
+    let tmp = directory.path();
+    let patches = tmp.join("patches");
+    fs::create_dir_all(&patches).unwrap();
+    fs::write(patches.join("signatures.h"), "long seven(void);\n").unwrap();
+    let library = build_arm64_library(
+        tmp,
+        "__asm__(\".globl _number\\n_number = 0x80000004ffffffff\");\n\
+         long seven(void) { return 7; }",
+    );
+    let output = tmp.join("out.dylib");
+    run(Command::new(XPATCH).arg("build").args([&library, &patches, &output]));
+    let trie = Command::new("llvm-objdump")
+        .args(["--macho", "--exports-trie"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let trie = String::from_utf8_lossy(&trie.stdout);
+    assert!(trie.contains("0x80000004FFFFFFFF  _number [absolute]"), "{trie}");
+}
+
+#[test]
 fn unsupported_instructions_become_traps_on_request() {
     let directory = tempfile::tempdir().unwrap();
     let tmp = directory.path();
