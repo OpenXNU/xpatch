@@ -1,4 +1,4 @@
-use crate::cache::jump_targets;
+use crate::cache::{jumps, words};
 use crate::commands::SELECTOR_STUBS;
 use crate::fixups::symbol_name;
 use crate::parse::{MachoError, Section};
@@ -160,7 +160,7 @@ pub(crate) fn lazy_functions<'a>(
     }) {
         let code = data.read_bytes_at(section.offset.into(), section.size);
         let code = code.map_err(|()| MachoError::invalid("section extends past end of file"))?;
-        addrs.extend(jump_targets(code, section.addr));
+        addrs.extend(jumps(words(code, section.addr)).map(|(target, _)| target));
     }
     Ok(in_lazy_sections(sections, &addrs).collect())
 }

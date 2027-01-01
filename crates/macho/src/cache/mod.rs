@@ -11,7 +11,7 @@ mod thread_vars;
 mod translated;
 mod variants;
 
-pub(crate) use code::jump_targets;
+pub(crate) use code::{jumps, words};
 pub use file::Cache;
 
 use crate::Image;

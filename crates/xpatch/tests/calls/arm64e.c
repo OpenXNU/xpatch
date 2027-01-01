@@ -50,7 +50,13 @@ FUNCTION(checked_frame,
 	"adrp x17, ___chkstk_darwin@GOTPAGE\n ldr x16, [x17, ___chkstk_darwin@GOTPAGEOFF]\n blr x16\n"
 	"sub sp, sp, #64\n str x3, [sp, #8]\n ldr x0, [sp, #8]\n"
 	"add sp, sp, #64\n ldp x29, x30, [sp], #16\n ret\n");
+
+/* A label in the middle is called like a function. */
+FUNCTION(called_label,
+	"stp x29, x30, [sp, #-16]!\n bl Ladd\n bl Ladd\n ldp x29, x30, [sp], #16\n ret\n"
+	"Ladd: add x0, x0, x0, lsl #1\n add x0, x0, #1\n ret\n");
 #else
+long called_label(long n) { return (n * 3 + 1) * 3 + 1; }
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }
 long load_signed(const long *p) { return *p; }
 static long squares(long n, long sum) { return n ? squares(n - 1, sum + n * n) : sum; }

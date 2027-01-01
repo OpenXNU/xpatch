@@ -72,5 +72,6 @@ void run_types(void *(*find)(const char *), FILE *out)
 		fprintf(out, "%ld %ld %ld ", F(sum_squares_after)(i), F(sum_squares)(i), F(add_squares)(i, 7));
 	for (long i = 1; i < 5; i++)
 		fprintf(out, "%ld %ld %ld ", F(pointer_switch)(i), F(label_in_frame)(i), F(checked_frame)(i));
+	fprintf(out, "%ld ", F(called_label)(5));
 	fprintf(out, "%ld\n", F(load_signed)(&value));
 }

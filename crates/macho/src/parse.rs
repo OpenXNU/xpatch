@@ -1,3 +1,4 @@
+use crate::cache::jumps;
 use crate::commands::{Commands, parse_commands, segment_content};
 use crate::dyld_info;
 use crate::exceptions::{ExceptionTable, Tables};
@@ -220,7 +221,7 @@ impl Image {
     }
 
     /// The files list data in the code as functions. `is_code` gets the first instruction. Exported
-    /// functions stay, even if it is not known.
+    /// functions and those that others call stay, even if it is not known.
     pub fn remove_constants(
         &mut self,
         is_code: impl Fn(u64, u32) -> bool,
@@ -235,7 +236,26 @@ impl Image {
                 self.constants.insert(start);
             }
         }
+        let called = self.called_labels()?;
+        self.constants.retain(|start| !called.contains(start));
+        self.functions.extend(called);
+        self.functions.sort_unstable();
         Ok(())
+    }
+
+    /// Labels in assembly code that are called like functions, and functions that start with
+    /// an unknown instruction.
+    fn called_labels(&self) -> Result<BTreeSet<u64>, MachoError> {
+        let mut called = BTreeSet::new();
+        for &start in &self.functions {
+            let words = self.function_words(start)?;
+            let own = start + 1..words.last().map_or(start, |&(addr, _)| addr) + 1;
+            let found = jumps(words).filter(|&(target, returns)| {
+                returns && own.contains(&target) || self.constants.contains(&target)
+            });
+            called.extend(found.map(|(target, _)| target));
+        }
+        Ok(called)
     }
 
     pub fn function_words(&self, start: u64) -> Result<Vec<(u64, u32)>, MachoError> {
