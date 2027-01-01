@@ -21,6 +21,7 @@ license = "MIT"
 [workspace.dependencies]
 anyhow = "1.0"
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+elsa = { version = "1.11", default-features = false }
 fastrand = "2.5"
 object = { version = "0.41", default-features = false, features = ["std", "read_core", "macho", "unaligned"] }
 rayon = "1.12"

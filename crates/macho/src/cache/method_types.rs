@@ -6,38 +6,83 @@ use object::LittleEndian as LE;
 use object::macho::{MH_DYLIB, MachHeader64};
 use object::read::macho::MachHeader as _;
 use rayon::prelude::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// The methods of all libraries that have one of these selectors.
+/// The addresses of the types of all methods, by their selector.
+pub(super) type MethodTypes = HashMap<String, Vec<u64>>;
+
 struct Search<'a> {
     contents: &'a Contents,
     /// The address of the first selector.
     shared: u64,
-    selectors: &'a BTreeSet<&'a String>,
-    /// Every selector is only once in the cache.
-    seen: HashMap<u64, Option<&'a String>>,
-    found: BTreeSet<(&'a String, String)>,
+    is_wanted: &'a (dyn Fn(&str) -> bool + Sync),
+    /// The addresses of selectors and types. Every selector is only once in the cache, and has no
+    /// set if it is not wanted.
+    found: HashMap<u64, Option<HashSet<u64>>>,
 }
 
 impl Cache {
     /// The types of all methods with these selectors, without duplicates.
     pub fn method_types(&self, selectors: &BTreeSet<&String>) -> Result<Vec<Method>, MachoError> {
+        let found;
+        let methods = match self.methods.get() {
+            Some(methods) => methods,
+            None => {
+                found = self.find_methods(&|name| selectors.contains(&name.to_string()))?;
+                &found
+            }
+        };
+        let mut out = Vec::new();
+        for &selector in selectors {
+            let places = methods.get(selector).into_iter().flatten();
+            let types: BTreeSet<String> =
+                places.map(|&addr| text(&self.contents, addr)).collect::<Result<_, _>>()?;
+            out.extend(types.into_iter().map(|types| Method {
+                selector: selector.clone(),
+                types,
+                function: None,
+            }));
+        }
+        Ok(out)
+    }
+
+    /// Makes `method_types` fast for many libraries.
+    pub fn remember_methods(&self) -> Result<(), MachoError> {
+        let found = self.find_methods(&|_| true)?;
+        self.methods.get_or_init(|| found);
+        Ok(())
+    }
+
+    fn find_methods(
+        &self,
+        is_wanted: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<MethodTypes, MachoError> {
         let (contents, shared, starts) = (&self.contents, self.selectors, self.starts());
         let search = |starts: &[u64]| {
-            let (seen, found) = (HashMap::new(), BTreeSet::new());
-            let mut search = Search { contents, shared, selectors, seen, found };
+            let mut search = Search { contents, shared, is_wanted, found: HashMap::new() };
             starts.iter().try_for_each(|&start| search.library(start))?;
             Ok(search.found)
         };
         let per_thread = starts.len().div_ceil(rayon::current_num_threads()).max(1);
-        let found: Vec<_> =
+        let parts: Vec<_> =
             starts.par_chunks(per_thread).map(search).collect::<Result<_, MachoError>>()?;
-        let found: BTreeSet<_> = found.into_iter().flatten().collect();
-        Ok(found
-            .into_iter()
-            .map(|(selector, types)| Method { selector: selector.clone(), types, function: None })
-            .collect())
+        let mut found: HashMap<u64, HashSet<u64>> = HashMap::new();
+        for (selector, types) in parts.into_iter().flatten() {
+            if let Some(types) = types {
+                found.entry(selector).or_default().extend(types);
+            }
+        }
+        let named = |(selector, types): (u64, HashSet<u64>)| {
+            Ok((text(contents, selector)?, types.into_iter().collect()))
+        };
+        found.into_par_iter().map(named).collect()
     }
+}
+
+fn text(contents: &Contents, addr: u64) -> Result<String, MachoError> {
+    let mut bytes = contents.string(addr)?;
+    bytes.pop();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 impl Search<'_> {
@@ -72,33 +117,19 @@ impl Search<'_> {
                 let name = list + method_list::HEADER_BYTES + i * entry_bytes;
                 let types = name + method_list::TYPES;
                 let (name, offset) = (word(name)?.cast_signed(), word(types)?.cast_signed());
-                let shared = self.shared;
-                let Some(selector) = self.selector(shared.wrapping_add_signed(name.into()))? else {
-                    continue;
-                };
                 let is_shared = flags & method_list::SHARED_TYPES != 0;
-                let base = if is_shared { shared } else { types };
-                let types = self.text(base.wrapping_add_signed(offset.into()))?;
-                self.found.insert((selector, types));
+                let base = if is_shared { self.shared } else { types };
+                let selector = self.shared.wrapping_add_signed(name.into());
+                let types = base.wrapping_add_signed(offset.into());
+                if !self.found.contains_key(&selector) {
+                    let is_wanted = (self.is_wanted)(&text(self.contents, selector)?);
+                    self.found.insert(selector, is_wanted.then(HashSet::new));
+                }
+                if let Some(Some(known)) = self.found.get_mut(&selector) {
+                    known.insert(types);
+                }
             }
         }
         Ok(())
-    }
-
-    fn text(&self, addr: u64) -> Result<String, MachoError> {
-        let mut bytes = self.contents.string(addr)?;
-        bytes.pop();
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-}
-
-impl<'a> Search<'a> {
-    fn selector(&mut self, addr: u64) -> Result<Option<&'a String>, MachoError> {
-        if let Some(&selector) = self.seen.get(&addr) {
-            return Ok(selector);
-        }
-        let selector = self.selectors.get(&self.text(addr)?).copied();
-        self.seen.insert(addr, selector);
-        Ok(selector)
     }
 }

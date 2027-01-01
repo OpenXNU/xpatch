@@ -6,10 +6,9 @@ use crate::parse::MachoError;
 use object::LittleEndian as LE;
 use object::macho::{self, BindDylib, MachHeader64, SymtabCommand};
 use object::read::macho::{ExportData, MachHeader as _, Nlist as _};
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock, PoisonError};
 
 /// The one for protocols from Swift is second.
 const PROTOCOL_PREFIXES: [&str; 2] = ["_OBJC_PROTOCOL_$_", "_PROTOCOL_"];
@@ -32,7 +31,7 @@ const EXISTENTIAL_HEADER_BYTES: u64 = 8;
 pub(super) struct Library {
     exports: HashMap<String, Export>,
     linked: Vec<LinkedLibrary>,
-    names: OnceCell<HashMap<u64, String>>,
+    names: OnceLock<HashMap<u64, String>>,
 }
 
 enum Export {
@@ -102,9 +101,19 @@ impl Cache {
         Ok(segments.map(|segment| segment.vmaddr..segment.vmaddr + segment.vmsize).collect())
     }
 
-    fn library(&self, name: &str) -> Result<Rc<Library>, MachoError> {
-        if let Some(library) = self.libraries.borrow().get(name) {
-            return Ok(library.clone());
+    pub fn code_bytes(&self, name: &str) -> Result<u64, MachoError> {
+        let bytes = self.header(name)?;
+        let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
+        let commands = parse_commands(header, bytes.as_slice(), |_| Ok(Vec::new()))?;
+        let code = commands.sections.iter().filter(|section| section.has_functions());
+        Ok(code.map(|section| section.size).sum())
+    }
+
+    fn library(&self, name: &str) -> Result<Arc<Library>, MachoError> {
+        let known =
+            self.libraries.read().unwrap_or_else(PoisonError::into_inner).get(name).cloned();
+        if let Some(library) = known {
+            return Ok(library);
         }
         let bytes = self.header(name)?;
         let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
@@ -129,12 +138,15 @@ impl Cache {
             };
             exports.insert(name, export);
         }
-        let library = Rc::new(Library {
+        let library = Arc::new(Library {
             exports,
             linked: commands.linkage.libraries,
-            names: OnceCell::new(),
+            names: OnceLock::new(),
         });
-        self.libraries.borrow_mut().insert(name.to_string(), library.clone());
+        self.libraries
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_string(), library.clone());
         Ok(library)
     }
 

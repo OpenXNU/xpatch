@@ -9,6 +9,7 @@ mod file;
 mod method_types;
 mod objc;
 mod resolvers;
+mod shared_file;
 mod thread_vars;
 mod translated;
 mod variants;

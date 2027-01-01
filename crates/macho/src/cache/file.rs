@@ -1,21 +1,19 @@
 use super::exports::Library;
+use super::method_types::MethodTypes;
+use super::shared_file::SharedFile;
 use crate::parse::MachoError;
-use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 use object::LittleEndian as LE;
 use object::macho::{
     DYLD_CACHE_SLIDE_V5_PAGE_ATTR_NO_REBASE, DyldCacheHeader, DyldCacheMappingAndSlideInfo,
     DyldCacheSlideInfo5, DyldCacheSlidePointer5,
 };
-use object::read::ReadCache;
 use object::read::macho::DyldSubCacheSlice;
 use object::{ReadRef, U16};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::File;
-use std::os::unix::fs::FileExt as _;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock, RwLock};
 
 const POINTER_BYTES: u64 = 8;
 const HIGH_BITS: u32 = 56;
@@ -27,22 +25,21 @@ const MAX_STRING_BYTES: u64 = 1 << 17;
 
 /// The file in which macOS keeps its libraries, with all of its parts.
 pub struct Cache {
-    parts: Vec<ReadCache<File>>,
     pub(super) contents: Contents,
     images: BTreeMap<String, u64>,
     /// The address of the first selector.
     pub(super) selectors: u64,
-    pub(super) libraries: RefCell<BTreeMap<String, Rc<Library>>>,
+    pub(super) libraries: RwLock<BTreeMap<String, Arc<Library>>>,
     /// The segments of all libraries.
-    areas: OnceCell<Vec<Range<u64>>>,
+    areas: OnceLock<Vec<Range<u64>>>,
     /// Pointers to functions with variants, and the function to use.
     pub(super) variants: BTreeMap<u64, u64>,
+    pub(super) methods: OnceLock<MethodTypes>,
 }
 
-/// The same files, for data that does not have to stay in memory. All threads can use them.
 #[derive(Default)]
 pub(super) struct Contents {
-    files: Vec<File>,
+    files: Vec<SharedFile>,
     mappings: Vec<Mapping>,
 }
 
@@ -61,11 +58,9 @@ struct Slide {
     starts: Vec<u16>,
 }
 
-fn open(path: &Path) -> Result<(ReadCache<File>, File), MachoError> {
-    let files = File::open(path).and_then(|file| Ok((file.try_clone()?, file)));
-    let (file, same) =
-        files.map_err(|error| MachoError::invalid(format!("{}: {error}", path.display())))?;
-    Ok((ReadCache::new(file), same))
+fn open(path: &Path) -> Result<SharedFile, MachoError> {
+    SharedFile::open(path)
+        .map_err(|error| MachoError::invalid(format!("{}: {error}", path.display())))
 }
 
 fn read_slide<'a, R: ReadRef<'a>>(
@@ -106,11 +101,8 @@ impl Contents {
             return Err(MachoError::invalid(format!("{addr:#x} (+{len}) leaves its mapping")));
         }
         let offset = mapping.offset + (addr - mapping.addrs.start);
-        let mut bytes = vec![0; usize::try_from(len).unwrap_or(usize::MAX)];
-        self.files[mapping.part]
-            .read_exact_at(&mut bytes, offset)
-            .map_err(|_| MachoError::invalid("cannot read the shared cache"))?;
-        Ok(bytes)
+        let bytes = self.files[mapping.part].copy(offset, len);
+        bytes.map_err(|_| MachoError::invalid("cannot read the shared cache"))
     }
 
     /// A string with the zero at its end. `object` only reads strings of a few kilobytes, and the
@@ -135,7 +127,7 @@ impl Contents {
 impl Cache {
     /// Opens the first file, the others have to be next to it.
     pub fn open(path: &Path) -> Result<Self, MachoError> {
-        let (main, file) = open(path)?;
+        let main = open(path)?;
         let header = DyldCacheHeader::<LE>::parse(&main)?;
         header.parse_magic()?;
         let mut images = BTreeMap::new();
@@ -155,18 +147,17 @@ impl Cache {
         }
         let objc = header.objc_opts_offset.get(LE);
         let mut cache = Self {
-            parts: Vec::new(),
             contents: Contents::default(),
             images,
             selectors: 0,
             variants: BTreeMap::new(),
-            libraries: RefCell::default(),
-            areas: OnceCell::new(),
+            methods: OnceLock::new(),
+            libraries: RwLock::default(),
+            areas: OnceLock::new(),
         };
-        cache.add_part(main, file)?;
+        cache.add_part(main)?;
         for path in paths {
-            let (data, file) = open(Path::new(&path))?;
-            cache.add_part(data, file)?;
+            cache.add_part(open(Path::new(&path))?)?;
         }
         cache.contents.mappings.sort_by_key(|mapping| mapping.addrs.start);
         // All offsets in this data start at the first mapping.
@@ -178,7 +169,7 @@ impl Cache {
         Ok(cache)
     }
 
-    fn add_part(&mut self, data: ReadCache<File>, file: File) -> Result<(), MachoError> {
+    fn add_part(&mut self, data: SharedFile) -> Result<(), MachoError> {
         let header = DyldCacheHeader::<LE>::parse(&data)?;
         let mappings: &[DyldCacheMappingAndSlideInfo<LE>] = (&data)
             .read_slice_at(
@@ -191,13 +182,12 @@ impl Cache {
             self.contents.mappings.push(Mapping {
                 addrs: start..start + mapping.size.get(LE),
                 offset: mapping.file_offset.get(LE),
-                part: self.parts.len(),
+                part: self.contents.files.len(),
                 is_code: mapping.init_prot.get(LE).0 & object::macho::VM_PROT_EXECUTE.0 != 0,
                 slide: read_slide(&data, mapping)?,
             });
         }
-        self.parts.push(data);
-        self.contents.files.push(file);
+        self.contents.files.push(data);
         Ok(())
     }
 
@@ -216,8 +206,8 @@ impl Cache {
     }
 
     /// The file with this address, whose offsets the load commands of a library use.
-    pub(super) fn part(&self, addr: u64) -> Result<&ReadCache<File>, MachoError> {
-        Ok(&self.parts[self.contents.mapping(addr)?.part])
+    pub(super) fn part(&self, addr: u64) -> Result<&SharedFile, MachoError> {
+        Ok(&self.contents.files[self.contents.mapping(addr)?.part])
     }
 
     pub(super) fn is_code(&self, addr: u64) -> bool {
