@@ -2,6 +2,7 @@ use crate::data::pointed_functions;
 use abi::{DecodedFn, Outside, ProgramPlan};
 use ir::LiftError;
 use macho::Image;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ModulePlan {
@@ -36,7 +37,7 @@ pub fn plan_module(
             abi::find_code_refs(image, decoded);
             let (function_pointers, mut pointed) = find_pointers(image, decoded);
             pointed.extend(untyped_exports);
-            decoded.values_mut().for_each(abi::split_select_chains);
+            decoded.par_iter_mut().for_each(|(_, f)| abi::split_select_chains(f));
             let (program, trapped) = plan_or_trap(decoded, outside, &pointed);
             return Ok(ModulePlan {
                 program,

@@ -16,6 +16,8 @@ use arm64::RegSet;
 use isa::branch::Branch;
 use isa::{BranchKind, Effects, Insn};
 use macho::SwiftArgs;
+use rayon::iter::Either;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const CALLEE_SAVED: RegSet = RegSet::gp(19..=30).union(RegSet::vec(8..=15));
@@ -294,7 +296,7 @@ fn find_effects(
     known_noreturn: &BTreeSet<u64>,
 ) -> BTreeMap<u64, Vec<Effects>> {
     let mut all: BTreeMap<u64, Vec<Effects>> =
-        funcs.iter().map(|(&start, f)| (start, f.effects())).collect();
+        funcs.par_iter().map(|(&start, f)| (start, f.effects())).collect();
     let is_untyped = |target: &u64| untyped.contains_key(target);
     let throws = untyped.iter().filter(|(_, name)| name.contains(THROW)).map(|(&addr, _)| addr);
     let mut noreturn: BTreeSet<u64> = throws.chain(known_noreturn.iter().copied()).collect();
@@ -328,57 +330,64 @@ fn collect_fn_info(
     noreturn: &BTreeSet<u64>,
     async_functions: &BTreeSet<u64>,
 ) -> Result<BTreeMap<u64, FnInfo>, BTreeMap<u64, PlanError>> {
-    let Outside { entries: entry_abis, natives: native_targets, convention, .. } = *outside;
-    let (mut map, mut errors) = (BTreeMap::new(), BTreeMap::new());
-    for (&start, f) in funcs {
-        let effects = all_effects.remove(&start).unwrap_or_default();
-        let entry = entry_abis.get(&start).copied();
-        let is_async = async_functions.contains(&start);
-        let at_start = if is_async { convention.args - STACK_ON_X86_64 } else { convention.args };
-        let frame = match frame::analyze_frame(f, &effects, entry, noreturn, is_async) {
-            Ok(frame) => frame,
-            Err(error) => {
-                errors.insert(start, error);
-                continue;
-            }
-        };
-        let regs = summarize_registers(f, &effects, outside, noreturn);
-        let mut caller_arg_bytes = frame.caller_arg_bytes.max(entry.map_or(0, |e| e.stack_bytes));
-        for &e in &effects {
-            if let BranchKind::Jump(t) = e.branch
-                && let Some(nat) = native_targets.get(&t)
-            {
-                caller_arg_bytes = caller_arg_bytes.max(nat.stack_bytes);
-            }
-        }
-
-        let mut possible_args = possible_args(f, &effects, convention, at_start);
-        let calls = find_calls(f, outside, &frame.call_slots, &mut possible_args);
-        map.insert(
-            start,
-            FnInfo {
-                possible_args,
-                calls,
-                effects,
-                used: regs.used,
-                restored: regs.restored,
-                undefined: regs.undefined,
-                no_results: regs.preserved | entry.map_or(RegSet::EMPTY, |_| ONLY_ARGS),
-                live_in: RegSet::EMPTY,
-                live_out: entry.map_or(RegSet::EMPTY, |e| e.ret_regs),
-                frame_size: frame.frame_size,
-                caller_arg_bytes,
-                private_frame: frame.private,
-                dynamic_stack: frame.dynamic,
-                links: RegSet::EMPTY,
-                base_accesses: frame.base_accesses,
-                indexed_accesses: frame.indexed_accesses,
-                arg_addresses: frame.arg_addresses,
-                arg_slots: frame.arg_slots,
-                call_slots: frame.call_slots,
-                async_exits: is_async.then_some(frame.exits),
-            },
-        );
-    }
+    let functions: Vec<_> =
+        funcs.iter().map(|(start, f)| (f, all_effects.remove(start).unwrap_or_default())).collect();
+    let (map, errors): (BTreeMap<_, _>, BTreeMap<_, _>) = functions
+        .into_par_iter()
+        .map(|(f, effects)| {
+            let is_async = async_functions.contains(&f.start);
+            (f.start, find_fn_info(f, effects, outside, noreturn, is_async))
+        })
+        .partition_map(|(start, info)| match info {
+            Ok(info) => Either::Left((start, info)),
+            Err(error) => Either::Right((start, error)),
+        });
     if errors.is_empty() { Ok(map) } else { Err(errors) }
+}
+
+fn find_fn_info(
+    f: &DecodedFn,
+    effects: Vec<Effects>,
+    outside: &Outside<'_>,
+    noreturn: &BTreeSet<u64>,
+    is_async: bool,
+) -> Result<FnInfo, PlanError> {
+    let Outside { entries: entry_abis, natives: native_targets, convention, .. } = *outside;
+    let entry = entry_abis.get(&f.start).copied();
+    let at_start = if is_async { convention.args - STACK_ON_X86_64 } else { convention.args };
+    let frame = frame::analyze_frame(f, &effects, entry, noreturn, is_async)?;
+    let regs = summarize_registers(f, &effects, outside, noreturn);
+    let mut caller_arg_bytes = frame.caller_arg_bytes.max(entry.map_or(0, |e| e.stack_bytes));
+    for &e in &effects {
+        if let BranchKind::Jump(t) = e.branch
+            && let Some(nat) = native_targets.get(&t)
+        {
+            caller_arg_bytes = caller_arg_bytes.max(nat.stack_bytes);
+        }
+    }
+
+    let mut possible_args = possible_args(f, &effects, convention, at_start);
+    let calls = find_calls(f, outside, &frame.call_slots, &mut possible_args);
+    Ok(FnInfo {
+        possible_args,
+        calls,
+        effects,
+        used: regs.used,
+        restored: regs.restored,
+        undefined: regs.undefined,
+        no_results: regs.preserved | entry.map_or(RegSet::EMPTY, |_| ONLY_ARGS),
+        live_in: RegSet::EMPTY,
+        live_out: entry.map_or(RegSet::EMPTY, |e| e.ret_regs),
+        frame_size: frame.frame_size,
+        caller_arg_bytes,
+        private_frame: frame.private,
+        dynamic_stack: frame.dynamic,
+        links: RegSet::EMPTY,
+        base_accesses: frame.base_accesses,
+        indexed_accesses: frame.indexed_accesses,
+        arg_addresses: frame.arg_addresses,
+        arg_slots: frame.arg_slots,
+        call_slots: frame.call_slots,
+        async_exits: is_async.then_some(frame.exits),
+    })
 }

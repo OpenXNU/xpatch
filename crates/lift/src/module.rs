@@ -15,6 +15,7 @@ use patch::{
     Arm64Layout, CALL_POINTER, Entry, Export, LAZY_LOAD, PatchSpec, ResolvedAbis, native_symbol,
     original_symbol, translated_symbol,
 };
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -22,6 +23,9 @@ const TARGET_HEADER: &str = "\
 target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
 target triple = \"x86_64-apple-macos13.0.0\"
 ";
+
+/// The text of this many functions is in the memory at the same time.
+const FUNCTIONS_IN_MEMORY: usize = 1024;
 
 pub struct LiftOutput {
     pub ir: String,
@@ -271,13 +275,18 @@ fn emit_functions(
     let rest = ir.take();
     let replaced: BTreeMap<u64, bool> =
         patches.iter().filter_map(|(n, p)| places.get(n).map(|&a| (a, p.calls_original))).collect();
-    for (&start, f) in decoded {
-        if replaced.get(&start) == Some(&false) {
-            continue;
+    let functions: Vec<_> =
+        decoded.iter().filter(|(start, _)| replaced.get(start) != Some(&false)).collect();
+    let emit = |&(&start, f): &(&u64, &DecodedFn)| {
+        let mut ir = IrBuilder::new();
+        func::emit_direct_fn(&mut ir, f, &ctx.plan.funcs[&start], ctx)?;
+        Ok((start, ir.finish()))
+    };
+    for functions in functions.chunks(FUNCTIONS_IN_MEMORY) {
+        let texts: Vec<_> = functions.par_iter().map(emit).collect::<Result<_, LiftError>>()?;
+        for (start, text) in texts {
+            store(&text).map_err(|error| LiftError::new(start, error.to_string()))?;
         }
-        let fplan = &ctx.plan.funcs[&start];
-        func::emit_direct_fn(ir, f, fplan, ctx)?;
-        store(&ir.take()).map_err(|error| LiftError::new(start, error.to_string()))?;
     }
     ir.raw_line(&rest);
     Ok(())

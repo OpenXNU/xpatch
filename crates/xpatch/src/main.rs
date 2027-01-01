@@ -24,6 +24,7 @@ use clap::{Parser, Subcommand};
 use libcxx::Libcxx;
 use libraries::Libraries;
 use method_types::TypeSources;
+use rayon::ThreadPoolBuilder;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::{process, thread};
@@ -174,6 +175,7 @@ fn run(cli: Cli) -> Result<()> {
             let lto = if no_lto || opt_level < MAX_OPT_LEVEL { Lto::Off } else { Lto::Full };
             let jobs =
                 jobs.or_else(|| thread::available_parallelism().ok()).map_or(1, NonZero::get);
+            ThreadPoolBuilder::new().num_threads(jobs).build_global()?;
             let is_bundle = library.is_dir();
             let directory = if is_bundle {
                 bundle::library_directory(&library, &output)

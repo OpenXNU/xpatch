@@ -6,14 +6,13 @@ use isa::add_sub::AddSub;
 use isa::branch::Branch;
 use isa::{BranchKind, Effects, Insn};
 use macho::{Fixup, Image, Send};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const NOTHING: Insn = Insn::Branch(Branch::Nop);
 
 pub fn find_code_refs(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) {
-    let mut effects = Vec::new();
-    let mut addresses = BTreeSet::new();
-    for f in funcs.values_mut() {
+    let clear_refs = |(_, f): (&u64, &mut DecodedFn)| {
         f.jump_tables.clear();
         f.symbol_addresses.clear();
         f.thread_vars.clear();
@@ -23,18 +22,20 @@ pub fn find_code_refs(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) {
         let records = &image.swift.async_records;
         f.async_callees =
             in_function.iter().filter_map(|addr| records.get(addr).copied()).collect();
-        addresses.extend(in_function);
-        effects.push(of_function);
-    }
+        (of_function, in_function)
+    };
+    let (effects, addresses): (Vec<_>, Vec<_>) = funcs.par_iter_mut().map(clear_refs).unzip();
+    let addresses = addresses.into_iter().flatten().collect();
     let pointers = image.fixups.iter().filter_map(|fixup| match *fixup {
         Fixup::Rebase { vmaddr, target } if image.in_text(target) => Some((vmaddr, target)),
         _ => None,
     });
     let pointers = pointers.collect();
-    for (f, effects) in funcs.values_mut().zip(effects) {
+    let funcs: Vec<_> = funcs.values_mut().zip(effects).collect();
+    funcs.into_par_iter().for_each(|(f, effects)| {
         let index = f.index();
         CodeRefs { image, addresses: &addresses, pointers: &pointers, index }.run(f, &effects);
-    }
+    });
 }
 
 /// Every address that is built with `adr`, or `adrp` and `add`. A jump table ends before the

@@ -7,6 +7,7 @@ use anyhow::{Result, bail};
 use arm64::INSN_BYTES;
 use macho::{Image, Send, SendVariant};
 use patch::{Compiler, Messages, Names, PatchSpec, ResolvedAbis, Variant};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -197,7 +198,7 @@ fn add_typed_sends(image: &mut Image, messages: &Messages) {
 }
 
 fn decode_functions(image: &Image) -> Result<BTreeMap<u64, DecodedFn>> {
-    image.functions.iter().map(|&start| Ok((start, decode_function(image, start)?))).collect()
+    image.functions.par_iter().map(|&start| Ok((start, decode_function(image, start)?))).collect()
 }
 
 fn match_patches(

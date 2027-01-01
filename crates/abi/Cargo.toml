@@ -10,6 +10,7 @@ arm64 = { path = "../arm64" }
 ir = { path = "../ir" }
 macho = { path = "../macho" }
 isa = { path = "../isa" }
+rayon.workspace = true
 thiserror.workspace = true
 
 [lints]

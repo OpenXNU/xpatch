@@ -1,6 +1,7 @@
 use crate::assembly::join_functions;
 use anyhow::{Context, Result, ensure};
 use macho::{Cache, Image, Method};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,11 +52,9 @@ impl Libraries {
     /// Also returns the hashes of the functions.
     pub fn load_with_hashes(&self, path: &Path) -> Result<(Image, BTreeMap<u64, u64>)> {
         let image = self.load(path)?;
-        let mut hashes = BTreeMap::new();
-        for &start in &image.functions {
-            let words = image.function_words(start)?;
-            hashes.insert(start, macho::fingerprint_words(&words));
-        }
+        let hash =
+            |&start: &u64| Ok((start, macho::fingerprint_words(&image.function_words(start)?)));
+        let hashes = image.functions.par_iter().map(hash).collect::<Result<_>>()?;
         Ok((image, hashes))
     }
 

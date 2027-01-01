@@ -17,6 +17,7 @@ lift = { path = "../lift" }
 macho = { path = "../macho" }
 patch = { path = "../patch" }
 object.workspace = true
+rayon.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 
