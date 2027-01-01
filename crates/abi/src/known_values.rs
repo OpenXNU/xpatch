@@ -8,7 +8,7 @@ use isa::cond::{CondOp, CsKind};
 use isa::load_store::{LoadStore, MemSize};
 use isa::logic::{BitOp, Logic};
 use isa::{BranchKind, Effects, Insn};
-use macho::{Image, Send};
+use macho::{Image, ObjC, Send};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Known {
@@ -111,12 +111,19 @@ pub(crate) fn address(state: &State, reg: impl Into<RegSet>) -> Option<u64> {
 pub(crate) fn evaluate(image: &Image, insn: Insn, state: &State) -> Option<(Reg, Known)> {
     let (rd, value) = compute(image, insn, state)?;
     let slot = match value {
-        Known::Address(addr) if matches!(insn, Insn::AddSub(_)) => {
-            image.objc.direct_selectors.get(&addr)
-        }
+        Known::Address(addr) => selector_slot(&image.objc, insn, addr),
         _ => None,
     };
-    Some((rd, slot.map_or(value, |&slot| Known::Selector(slot))))
+    Some((rd, slot.map_or(value, Known::Selector)))
+}
+
+fn selector_slot(objc: &ObjC, insn: Insn, addr: u64) -> Option<u64> {
+    match insn {
+        // The page of a selector can start with another one.
+        Insn::AddSub(AddSub::PcRel { page: true, .. }) => None,
+        Insn::AddSub(_) => objc.direct_selectors.get(&addr).copied(),
+        _ => None,
+    }
 }
 
 fn compute(image: &Image, insn: Insn, state: &State) -> Option<(Reg, Known)> {
@@ -240,4 +247,18 @@ fn table_entry(
     let whole = signed != Some(Width::W32);
     let table = Table { addr, entry_bytes: bytes, signed: signed.is_some(), last };
     whole.then_some(Known::TableEntry(table))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_not_the_selector_at_its_start() {
+        let (addr, slot) = (0x1_f588_b000, 0x1_e020_3e70);
+        let objc = ObjC { direct_selectors: [(addr, slot)].into(), ..ObjC::default() };
+        let address = |page| Insn::AddSub(AddSub::PcRel { page, rd: SELECTOR, target: addr });
+        assert_eq!(selector_slot(&objc, address(true), addr), None);
+        assert_eq!(selector_slot(&objc, address(false), addr), Some(slot));
+    }
 }
