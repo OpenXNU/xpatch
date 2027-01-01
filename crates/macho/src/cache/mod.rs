@@ -18,6 +18,7 @@ pub use file::Cache;
 use crate::Image;
 use crate::commands::parse_commands;
 use crate::exceptions::Tables;
+use crate::fixups::Fixup;
 use crate::parse::{Contents, MachoError};
 use crate::symbols;
 use object::LittleEndian as LE;
@@ -65,8 +66,13 @@ impl Image {
             cache.borrow(&mut commands, &imports, &outside, &lazy_libraries, &objc.pointers)?;
         functions.extend(borrowed.copied_stubs);
         functions.extend(own_stubs);
-        functions.extend(outside.local_functions(cache, &commands.sections));
         functions.extend(symbols::in_lazy_sections(&commands.sections, &outside.called));
+        let pointed = borrowed.fixups.iter().filter_map(|fixup| match *fixup {
+            Fixup::Rebase { target, .. } => Some(target),
+            _ => None,
+        });
+        outside.called.extend(pointed);
+        functions.extend(outside.local_functions(cache, &commands.sections));
         functions.sort_unstable();
         functions.dedup();
         Contents {

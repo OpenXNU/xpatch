@@ -200,7 +200,7 @@ impl Cache {
 }
 
 impl Outside {
-    /// Assembly code can call functions that the library does not list.
+    /// Assembly code can call functions that the library does not list, and data can point to them.
     pub(super) fn local_functions(
         &self,
         cache: &Cache,
