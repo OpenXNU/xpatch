@@ -4,12 +4,14 @@ use anyhow::{Result, bail};
 use arm64::DecodeError;
 use macho::Image;
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::path::Path;
 
 const SHOWN: usize = 20;
 
 pub fn check(image: &Image, trap_unsupported: bool) -> Result<()> {
     warn_about_enums(&image.swift.fixed_enums);
+    check_pointers(&image.lost_pointers, trap_unsupported)?;
     report(&find(image)?, trap_unsupported)
 }
 
@@ -31,15 +33,45 @@ fn find(image: &Image) -> Result<Vec<DecodeError>> {
     Ok(errors)
 }
 
+pub fn check_functions(problems: &[String], allowed: bool) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let list = first_lines(problems);
+    if !allowed {
+        bail!("functions that cannot be translated, see --trap-unsupported:\n{list}");
+    }
+    eprintln!("warning: the library will crash if it reaches these functions:\n{list}");
+    Ok(())
+}
+
+fn first_lines(problems: &[impl Display]) -> String {
+    let mut lines: Vec<String> = problems.iter().take(SHOWN).map(|e| format!("  {e}")).collect();
+    if problems.len() > SHOWN {
+        lines.push(format!("  and {} more", problems.len() - SHOWN));
+    }
+    lines.join("\n")
+}
+
+fn check_pointers(pointers: &[(u64, u64)], allowed: bool) -> Result<()> {
+    let Some((place, target)) = pointers.first() else {
+        return Ok(());
+    };
+    let count = pointers.len();
+    let problem =
+        format!("{count} pointers lead to nothing that has a name, like {place:#x} to {target:#x}");
+    if !allowed {
+        bail!("{problem}, see --trap-unsupported");
+    }
+    eprintln!("warning: the library will crash if it uses these pointers: {problem}");
+    Ok(())
+}
+
 fn report(errors: &[DecodeError], allowed: bool) -> Result<()> {
     if errors.is_empty() {
         return Ok(());
     }
-    let mut lines: Vec<String> = errors.iter().take(SHOWN).map(|e| format!("  {e}")).collect();
-    if errors.len() > SHOWN {
-        lines.push(format!("  and {} more, use `xpatch scan` to count them", errors.len() - SHOWN));
-    }
-    let list = lines.join("\n");
+    let list = first_lines(errors);
     if !allowed {
         bail!("unsupported instructions, see --trap-unsupported:\n{list}");
     }

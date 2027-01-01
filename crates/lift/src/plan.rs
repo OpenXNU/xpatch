@@ -9,6 +9,8 @@ pub struct ModulePlan {
     pub function_pointers: BTreeSet<u64>,
     pub pointed: BTreeSet<u64>,
     pub unknown_selectors: BTreeSet<String>,
+    /// Functions that were replaced with a trap, and why.
+    pub trapped: Vec<String>,
 }
 
 /// Finds out how each function uses registers and the stack. Code that clang moved to a function
@@ -35,12 +37,38 @@ pub fn plan_module(
             let (function_pointers, mut pointed) = find_pointers(image, decoded);
             pointed.extend(untyped_exports);
             decoded.values_mut().for_each(abi::split_select_chains);
-            let program = abi::plan_program(decoded, outside, &pointed).map_err(plan_error)?;
-            return Ok(ModulePlan { program, function_pointers, pointed, unknown_selectors });
+            let (program, trapped) = plan_or_trap(decoded, outside, &pointed);
+            return Ok(ModulePlan {
+                program,
+                function_pointers,
+                pointed,
+                unknown_selectors,
+                trapped,
+            });
         }
         let (_, pointed) = find_pointers(image, decoded);
         abi::inline_functions(decoded, &outlined).map_err(plan_error)?;
         decoded.retain(|start, _| !outlined.contains(start) || pointed.contains(start));
+    }
+}
+
+/// A function that cannot be understood becomes a trap.
+fn plan_or_trap(
+    decoded: &mut BTreeMap<u64, DecodedFn>,
+    outside: &Outside<'_>,
+    pointed: &BTreeSet<u64>,
+) -> (ProgramPlan, Vec<String>) {
+    let mut trapped = Vec::new();
+    loop {
+        match abi::plan_program(decoded, outside, pointed) {
+            Ok(program) => return (program, trapped),
+            Err(errors) => {
+                for (start, error) in errors {
+                    decoded.insert(start, DecodedFn::trap(start));
+                    trapped.push(format!("function {start:#x}, {error}"));
+                }
+            }
+        }
     }
 }
 

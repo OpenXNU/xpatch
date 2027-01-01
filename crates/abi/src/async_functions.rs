@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// An async function gets its context here. For other functions it belongs to the caller.
 const CONTEXT: PhysReg = PhysReg::Gp(22);
 
-/// Finds all async functions. The compiler does not list the small ones that it adds itself.
+/// Finds all async functions. The compiler does not list the small ones that it adds itself. They
+/// are only reached by jumps. Code that clang moved out of other functions is called instead, and
+/// can also read their context.
 pub(crate) fn find_async_functions(
     funcs: &BTreeMap<u64, DecodedFn>,
     effects: &BTreeMap<u64, Vec<Effects>>,
@@ -19,7 +21,15 @@ pub(crate) fn find_async_functions(
         .filter(|f| listed.contains(&f.start) || f.has_async_frame)
         .map(|f| f.start)
         .collect();
-    let others = funcs.values().filter(|f| !found.contains(&f.start));
+    let called: BTreeSet<u64> = effects
+        .values()
+        .flatten()
+        .filter_map(|effects| match effects.branch {
+            BranchKind::Call(target) => Some(target),
+            _ => None,
+        })
+        .collect();
+    let others = funcs.values().filter(|f| !found.contains(&f.start) && !called.contains(&f.start));
     let uses: BTreeMap<u64, Use> = others
         .map(|f| {
             let effects = &effects[&f.start];

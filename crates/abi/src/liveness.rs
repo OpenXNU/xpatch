@@ -213,11 +213,12 @@ impl FnInfo {
     }
 }
 
+/// The errors have the address of the function as their key.
 pub fn plan_program(
     funcs: &BTreeMap<u64, DecodedFn>,
     outside: &Outside<'_>,
     pointed: &BTreeSet<u64>,
-) -> Result<ProgramPlan, PlanError> {
+) -> Result<ProgramPlan, BTreeMap<u64, PlanError>> {
     let Outside { natives: native_targets, untyped, convention, .. } = *outside;
     let effects = find_effects(funcs, untyped, outside.noreturn);
     let natives = native_targets.iter().filter(|(_, n)| n.noreturn).map(|(&addr, _)| addr);
@@ -234,7 +235,10 @@ pub fn plan_program(
     } else {
         find_users(funcs, &effects, STACK_ON_X86_64)
     };
-    check_targets(funcs, &effects, outside)?;
+    let errors = check_targets(funcs, &effects, outside);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
     let mut info = collect_fn_info(funcs, effects, outside, &noreturn, &async_functions)?;
     for start in pointed.difference(&async_functions) {
         if let Some(fi) = info.get_mut(start) {
@@ -323,15 +327,21 @@ fn collect_fn_info(
     outside: &Outside<'_>,
     noreturn: &BTreeSet<u64>,
     async_functions: &BTreeSet<u64>,
-) -> Result<BTreeMap<u64, FnInfo>, PlanError> {
+) -> Result<BTreeMap<u64, FnInfo>, BTreeMap<u64, PlanError>> {
     let Outside { entries: entry_abis, natives: native_targets, convention, .. } = *outside;
-    let mut map = BTreeMap::new();
+    let (mut map, mut errors) = (BTreeMap::new(), BTreeMap::new());
     for (&start, f) in funcs {
         let effects = all_effects.remove(&start).unwrap_or_default();
         let entry = entry_abis.get(&start).copied();
         let is_async = async_functions.contains(&start);
         let at_start = if is_async { convention.args - STACK_ON_X86_64 } else { convention.args };
-        let frame = frame::analyze_frame(f, &effects, entry, noreturn, is_async)?;
+        let frame = match frame::analyze_frame(f, &effects, entry, noreturn, is_async) {
+            Ok(frame) => frame,
+            Err(error) => {
+                errors.insert(start, error);
+                continue;
+            }
+        };
         let regs = summarize_registers(f, &effects, outside, noreturn);
         let mut caller_arg_bytes = frame.caller_arg_bytes.max(entry.map_or(0, |e| e.stack_bytes));
         for &e in &effects {
@@ -370,5 +380,5 @@ fn collect_fn_info(
             },
         );
     }
-    Ok(map)
+    if errors.is_empty() { Ok(map) } else { Err(errors) }
 }

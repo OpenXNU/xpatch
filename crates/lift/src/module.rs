@@ -33,6 +33,8 @@ pub struct LiftOutput {
     /// Async functions that could have more arguments than those that were found.
     pub unknown_args: Vec<u64>,
     pub unknown_selectors: BTreeSet<String>,
+    /// Functions that were replaced with a trap, and why.
+    pub trapped: Vec<String>,
     pub typed_sends: usize,
     /// Names for calls from other translated files.
     pub shared_exports: Vec<String>,
@@ -80,7 +82,7 @@ pub fn emit_module(
         convention,
         swift: &swift,
     };
-    let ModulePlan { mut program, function_pointers, pointed, unknown_selectors } =
+    let ModulePlan { mut program, function_pointers, pointed, unknown_selectors, trapped } =
         plan_module(image, decoded, &outside, &callable.untyped.values().copied().collect())?;
     set_jump::keep_frames(&mut program, decoded, &native_layouts);
     let addresses = Addresses::new(image, &pointed, &program, decoded);
@@ -115,6 +117,7 @@ pub fn emit_module(
         entries,
         unknown_args: program.unknown_args.clone(),
         unknown_selectors,
+        trapped,
         typed_sends,
         shared_exports,
     })

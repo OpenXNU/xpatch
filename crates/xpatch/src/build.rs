@@ -6,6 +6,7 @@ use crate::method_types::TypeSources;
 use crate::split::split;
 use crate::stored::StoredFunctions;
 use crate::toolchain::{self, Lto};
+use crate::unsupported;
 use crate::{jobs, linker};
 use anyhow::{Context, Result, bail};
 use lift::{LiftOutput, Undeclared};
@@ -94,6 +95,7 @@ fn translate(
         cpu_attributes,
         &mut |text| functions.add(text),
     )?;
+    unsupported::check_functions(&lifted.trapped, trap_unsupported)?;
     for ty in &prep.abis.unknown_types {
         eprintln!(
             "warning: the optional arguments of `{ty}` are not known, calls through pointers to \

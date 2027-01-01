@@ -40,21 +40,27 @@ pub fn join_functions(image: &mut Image) -> Result<()> {
 struct References {
     /// The target and the address of the branch.
     branches: BTreeSet<(u64, u64)>,
+    /// The targets of calls. Only functions are called, also by the function before them.
+    calls: BTreeSet<u64>,
     pointers: BTreeSet<u64>,
 }
 
 impl References {
     fn new(image: &Image, starts: &[u64]) -> Result<Self> {
-        let mut branches = BTreeSet::new();
+        let (mut branches, mut calls) = (BTreeSet::new(), BTreeSet::new());
         for &start in starts {
             for (addr, insn) in decode(image, start)? {
-                if let Ok(insn) = insn
-                    && let BranchKind::Jump(target)
-                    | BranchKind::CondJump(target)
-                    | BranchKind::Call(target) = isa::probe(addr, insn).branch
-                    && starts.binary_search(&target).is_ok()
-                {
-                    branches.insert((target, addr));
+                let Ok(insn) = insn else { continue };
+                match isa::probe(addr, insn).branch {
+                    BranchKind::Jump(target) | BranchKind::CondJump(target)
+                        if starts.binary_search(&target).is_ok() =>
+                    {
+                        branches.insert((target, addr));
+                    }
+                    BranchKind::Call(target) => {
+                        calls.insert(target);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -62,7 +68,7 @@ impl References {
             Fixup::Rebase { target, .. } => Some(target),
             _ => None,
         });
-        Ok(Self { branches, pointers: pointers.collect() })
+        Ok(Self { branches, calls, pointers: pointers.collect() })
     }
 
     /// Other code uses labels only if they are functions. Clang moves the ends of several
@@ -70,6 +76,7 @@ impl References {
     fn reach(&self, labels: &Range<u64>, function: &Range<u64>) -> bool {
         let mut branches = self.branches.range((labels.start, 0)..(labels.end, 0));
         branches.any(|(_, from)| !function.contains(from))
+            || self.calls.range(labels.clone()).next().is_some()
             || self.pointers.range(labels.clone()).next().is_some()
     }
 }

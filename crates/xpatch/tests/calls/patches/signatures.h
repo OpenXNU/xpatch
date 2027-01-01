@@ -82,6 +82,7 @@ long add_squares(long n, long sum);
 long pointer_switch(long n);
 long label_in_frame(long n);
 long called_label(long n);
+long moved_code(long n);
 long copied_stack_pointer(long n);
 long checked_frame(long n);
 double rounding_width(double a, double b);

@@ -24,6 +24,7 @@ impl LiftEnv {
     }
 
     pub fn write_flags(&mut self, f: Flags) {
+        self.trace.writes_flags = true;
         self.ir.store_slot(Flag::Negative, f.n);
         self.ir.store_slot(Flag::Zero, f.z);
         self.ir.store_slot(Flag::Carry, f.c);
@@ -115,6 +116,7 @@ impl LiftEnv {
     }
 
     fn flag(&mut self, flag: Flag) -> Val {
+        self.trace.reads_flags = true;
         self.ir.load_slot(flag)
     }
 

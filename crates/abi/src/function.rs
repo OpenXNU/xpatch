@@ -92,11 +92,23 @@ impl DecodedFn {
             }
         }
         Self {
-            start,
             insns,
             has_async_frame,
             has_exception_table: exceptions.is_some(),
             landing_pads,
+            ..Self::trap(start)
+        }
+    }
+
+    /// A function that only crashes.
+    #[must_use]
+    pub fn trap(start: u64) -> Self {
+        Self {
+            start,
+            insns: vec![(start, Insn::Branch(Branch::Trap))],
+            has_async_frame: false,
+            has_exception_table: false,
+            landing_pads: BTreeMap::new(),
             jump_tables: BTreeMap::new(),
             symbol_addresses: BTreeMap::new(),
             thread_vars: BTreeMap::new(),

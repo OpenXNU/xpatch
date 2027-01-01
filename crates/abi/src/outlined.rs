@@ -168,9 +168,15 @@ fn breaks_calling_convention(code: &[Insn], convention: Convention) -> bool {
     let mut changed = RegSet::EMPTY;
     let mut sp = 0_i64;
     let mut has_frame = false;
+    let (mut has_flags, mut unread_flags) = (false, false);
     let mut effects: Vec<Effects> = code.iter().map(|&insn| isa::probe(0, insn)).collect();
     mark_saved_vectors(&mut effects);
     for (&insn, Effects { trace, .. }) in code.iter().zip(effects) {
+        if trace.reads_flags && !has_flags {
+            return true;
+        }
+        has_flags = (has_flags || trace.writes_flags) && !is_call(&insn);
+        unread_flags = trace.writes_flags || unread_flags && has_flags && !trace.reads_flags;
         let uses_frame_of_caller = trace.sp.access.is_some_and(|access| sp + access.end > 0)
             || trace
                 .address_copy
@@ -194,5 +200,5 @@ fn breaks_calling_convention(code: &[Insn], convention: Convention) -> bool {
         }
     }
     let returns = !matches!(code.last(), Some(Insn::Branch(Branch::Trap)));
-    returns && (sp != 0 || !(changed - RegSet::from(Reg::LR)).is_empty())
+    returns && (sp != 0 || unread_flags || !(changed - RegSet::from(Reg::LR)).is_empty())
 }

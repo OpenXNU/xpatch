@@ -4,6 +4,8 @@ use arm64::{RegSet, SpReg};
 pub struct LiftTrace {
     pub reads: RegSet,
     pub writes: RegSet,
+    pub reads_flags: bool,
+    pub writes_flags: bool,
     pub sp: SpUse,
     pub address_copy: Option<AddressCopy>,
     pub base_access: Option<BaseAccess>,

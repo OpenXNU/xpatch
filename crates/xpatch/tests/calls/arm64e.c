@@ -63,7 +63,18 @@ FUNCTION(copied_stack_pointer,
 	"mov x19, #7\n fmov d8, x0\n fmov x0, d8\n add x0, x0, x19\n"
 	"mov x9, x29\n ldp x19, x20, [x9, #-16]\n ldp x29, x30, [x9], #16\n"
 	"ld1 {v8.4s, v9.4s}, [x9]\n add sp, sp, #64\n ret\n");
+
+/* Clang moved a comparison and the end of the function out of it. */
+__asm__(".p2align 2\n_moved_compare: str x30, [sp, #-16]!\n cmp x0, #3\n ldr x30, [sp], #16\n ret\n"
+	"_moved_end: ldp x20, x19, [sp, #16]\n add sp, sp, #32\n ret\n");
+FUNCTION(moved_code,
+	"stp x29, x30, [sp, #-32]!\n stp x20, x19, [sp, #16]\n mov x19, #7\n"
+	"bl _moved_compare\n b.gt 1f\n bl _add_after\n"
+	"1: ldp x29, x30, [sp]\n mov x4, x30\n bl _moved_end\n mov x30, x4\n b _add_after\n");
+__asm__(".p2align 2\n_add_after: stp x29, x30, [sp, #-16]!\n add x0, x0, #10\n"
+	"ldp x29, x30, [sp], #16\n ret\n");
 #else
+long moved_code(long n) { return n > 3 ? n + 10 : n + 20; }
 long copied_stack_pointer(long n) { return n + 7; }
 long called_label(long n) { return (n * 3 + 1) * 3 + 1; }
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }

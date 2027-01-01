@@ -100,12 +100,14 @@ fn target(insn: &mut Insn) -> Option<&mut u64> {
     }
 }
 
-/// Every branch has to lead to a function, or stay in its own.
+/// Every branch has to lead to a function, or stay in its own. Returns the functions where one does
+/// not.
 pub(crate) fn check_targets(
     funcs: &BTreeMap<u64, DecodedFn>,
     effects: &BTreeMap<u64, Vec<Effects>>,
     outside: &Outside<'_>,
-) -> Result<(), PlanError> {
+) -> BTreeMap<u64, PlanError> {
+    let mut errors = BTreeMap::new();
     for (f, effects) in funcs.values().zip(effects.values()) {
         for (&(addr, _), e) in f.insns.iter().zip(effects) {
             let (BranchKind::Call(target) | BranchKind::Jump(target)) = e.branch else {
@@ -114,9 +116,10 @@ pub(crate) fn check_targets(
             let is_inside = || f.insns.binary_search_by_key(&target, |&(addr, _)| addr).is_ok();
             let is_function = funcs.contains_key(&target) || outside.natives.contains_key(&target);
             if !is_function && !is_inside() {
-                return Err(PlanError::new(addr, format!("no function starts at {target:#x}")));
+                let reason = format!("no function starts at {target:#x}");
+                errors.insert(f.start, PlanError::new(addr, reason));
             }
         }
     }
-    Ok(())
+    errors
 }

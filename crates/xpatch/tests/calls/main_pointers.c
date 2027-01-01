@@ -73,5 +73,6 @@ void run_types(void *(*find)(const char *), FILE *out)
 	for (long i = 1; i < 5; i++)
 		fprintf(out, "%ld %ld %ld ", F(pointer_switch)(i), F(label_in_frame)(i), F(checked_frame)(i));
 	fprintf(out, "%ld %ld ", F(called_label)(5), F(copied_stack_pointer)(5));
+	fprintf(out, "%ld %ld ", F(moved_code)(3), F(moved_code)(4));
 	fprintf(out, "%ld\n", F(load_signed)(&value));
 }
