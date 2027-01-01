@@ -8,6 +8,7 @@ mod enums;
 mod functions;
 mod generics;
 mod key_paths;
+mod layout_strings;
 mod mangling;
 mod names;
 mod own_types;
@@ -139,6 +140,7 @@ pub(crate) fn read(
     }
     if has_swift {
         metadata.find_async_functions(sections, functions, &mut swift)?;
+        metadata.find_layout_functions(sections, functions)?;
         let runtime = exports.iter().filter(|(name, _)| is_async_runtime(name));
         swift.async_functions.extend(runtime.map(|(_, &addr)| addr));
     }
