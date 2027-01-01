@@ -122,6 +122,32 @@ static int print_with_list(int translated, char *out, size_t n, const char *f, .
 	return r;
 }
 
+static int use_translated;
+int native_print_object(char *out, size_t n, void *f, va_list args)
+{
+	int translated = use_translated;
+	return F(print_object_list)(out, n, f, args);
+}
+
+/* Format objects are only text here. */
+long CFStringGetLength(const void *object) { return strlen(object); }
+long CFStringGetMaximumSizeForEncoding(long length, unsigned encoding) { return length; }
+_Bool CFStringGetCString(const void *object, char *out, long bytes, unsigned encoding)
+{
+	return snprintf(out, bytes, "%s", (const char *)object) < bytes;
+}
+void *CFStringCreateWithCString(void *allocator, const char *text, unsigned encoding) { return strdup(text); }
+void *CFAutorelease(void *object) { return object; }
+
+static int print_object_with_list(int translated, char *out, size_t n, void *f, ...)
+{
+	va_list args;
+	va_start(args, f);
+	int r = F(print_object_list)(out, n, f, args);
+	va_end(args);
+	return r;
+}
+
 static void run_optional_args(int translated, FILE *out)
 {
 	char text[200], word[10];
@@ -130,6 +156,13 @@ static void run_optional_args(int translated, FILE *out)
 	double value = 0;
 	F(print_to)(text, sizeof text, many, -1, 2.5, "text", 6, 42, 'c', 1.25L, 1L << 40, 255u, 2, 0.125,
 	            (void *)0x10, sizeof text, 1e30, 300);
+	fputs(text, out);
+	use_translated = translated;
+	void *object = "%d %5.2f %s %*d %c %ld %x %.*f %zu %g %i %i\n";
+	F(print_object)(text, sizeof text, object, -1, 2.5, "text", 6, 42, 'c', 1L << 40, 255u, 2, 0.125, sizeof text, 1e30, 3, 4);
+	fputs(text, out);
+	print_object_with_list(translated, text, sizeof text, object, -1, 2.5, "text", 6, 42, 'c', 1L << 40, 255u, 2, 0.125,
+	                       sizeof text, 1e30, 3, 4);
 	fputs(text, out);
 	print_with_list(translated, text, sizeof text, many, -1, 2.5, "text", 6, 42, 'c', 1.25L, 1L << 40,
 	                255u, 2, 0.125, (void *)0x10, sizeof text, 1e30, 300);

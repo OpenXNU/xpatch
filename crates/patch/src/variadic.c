@@ -65,10 +65,7 @@ static size_t xp_list_args(const char *p, uint8_t *kinds) {
 	}
 	return list.count;
 }
-static inline void xp_read_printf_args(uint64_t *words, size_t count, const char *format, va_list args) {
-	uint8_t kinds[count + 1];
-	__builtin_memset(kinds, XP_INTEGER_ARG, sizeof(kinds));
-	xp_list_args(format, kinds);
+static inline void xp_read_printf_args(uint64_t *words, size_t count, const uint8_t *kinds, va_list args) {
 	for (size_t i = 0; i < count; i++) {
 		double value;
 		if (kinds[i] == XP_INTEGER_ARG) {
@@ -98,11 +95,17 @@ static inline size_t xp_count_until_null(va_list args) {
 
 /* Apple's arm64 puts all optional arguments on the stack in words of eight bytes. The offsets
  * tell `va_arg` that the registers are used up, so it takes everything from there. */
+struct xp_va_list { unsigned gp_offset, fp_offset; void *overflow, *saved; };
+_Static_assert(sizeof(struct xp_va_list) == sizeof(va_list), "va_list layout");
 static inline void xp_set_va_list(va_list list, void *args) {
-	const struct { unsigned gp_offset, fp_offset; void *overflow, *saved; } value =
-		{ 48, 176, args, 0 };
-	_Static_assert(sizeof(value) == sizeof(va_list), "va_list layout");
+	const struct xp_va_list value = { 48, 176, args, 0 };
 	__builtin_memcpy(list, &value, sizeof(value));
+}
+/* The arguments of a list from `xp_set_va_list`. Lists of x86_64 code always have saved registers. */
+static inline void *xp_arm64_list(const void *list) {
+	struct xp_va_list value;
+	__builtin_memcpy(&value, list, sizeof(value));
+	return value.saved ? 0 : value.overflow;
 }
 static inline uint64_t xp_stack_word(struct xpatch_cpu *cpu, unsigned offset, unsigned index) {
 	return cpu->sp ? ((uint64_t *)(cpu->sp + offset))[index] : 0;

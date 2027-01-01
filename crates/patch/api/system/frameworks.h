@@ -42,6 +42,11 @@ void xpatch_handleFailureInMethod(void *self, void *selector, void *method, void
 void xpatch_handleFailureInMethodv(void *self, void *selector, void *method, void *object, void *file, long line, xp_format format, va_list args);
 void xpatch_handleFailureInFunction(void *self, void *selector, void *function, void *file, long line, xp_format format, ...) MESSAGE("handleFailureInFunction:file:lineNumber:description:");
 void xpatch_handleFailureInFunctionv(void *self, void *selector, void *function, void *file, long line, xp_format format, va_list args);
+void *xpatch_initWithFormat_arguments(void *self, void *selector, xp_format format, va_list args) MESSAGE("initWithFormat:arguments:");
+void *xpatch_initWithFormat_locale_arguments(void *self, void *selector, xp_format format, void *locale, va_list args) MESSAGE("initWithFormat:locale:arguments:");
+void *xpatch_predicateWithFormat_arguments(void *self, void *selector, xp_format format, va_list args) MESSAGE("predicateWithFormat:arguments:");
+void *xpatch_expressionWithFormat_arguments(void *self, void *selector, xp_format format, va_list args) MESSAGE("expressionWithFormat:arguments:");
+void xpatch_raise_format_arguments(void *self, void *selector, void *name, xp_format format, va_list args) MESSAGE("raise:format:arguments:");
 void *xpatch_arrayWithObjects(void *self, void *selector, void *first, ...) MESSAGE("arrayWithObjects:") __attribute__((sentinel));
 void *xpatch_setWithObjects(void *self, void *selector, void *first, ...) MESSAGE("setWithObjects:") __attribute__((sentinel));
 void *xpatch_orderedSetWithObjects(void *self, void *selector, void *first, ...) MESSAGE("orderedSetWithObjects:") __attribute__((sentinel));

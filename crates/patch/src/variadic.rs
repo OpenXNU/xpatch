@@ -20,6 +20,8 @@ pub enum Variadic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionalArgs {
     Printf(usize),
+    /// The format string is an object.
+    PrintfObject(usize),
     Scanf(usize),
     UntilNull,
     Integers,
@@ -59,7 +61,7 @@ pub(crate) fn find_variadic(
     };
     if let Some(other) = names.iter().find(takes_list) {
         Ok(Variadic::VaList(other.clone()))
-    } else if optional_args.is_some() {
+    } else if optional_args.is_some_and(|args| !matches!(args, OptionalArgs::PrintfObject(_))) {
         Ok(Variadic::Direct(DirectRegs::default()))
     } else {
         Err(format!("variadic function; also declare {}, which takes a va_list", names[0]))
@@ -105,6 +107,9 @@ fn read_attributes(attributes: &[String]) -> Option<OptionalArgs> {
 /// an attribute. The format string is in front of the arguments.
 fn guess_from_name(name: &str, declaration: &Declaration) -> Option<OptionalArgs> {
     let index = find_format(declaration)?;
+    if declaration.params[index] == FORMAT_OBJECT {
+        return Some(OptionalArgs::PrintfObject(index));
+    }
     if name.contains("printf") || name.starts_with(TYPE_PREFIX) {
         Some(OptionalArgs::Printf(index))
     } else if name.contains("scanf") {
@@ -116,6 +121,9 @@ fn guess_from_name(name: &str, declaration: &Declaration) -> Option<OptionalArgs
 
 pub(crate) fn find_format(declaration: &Declaration) -> Option<usize> {
     let params = declaration.params.as_slice();
+    if let Some(index) = params.iter().position(|param| param == FORMAT_OBJECT) {
+        return Some(index);
+    }
     let (last, others) = params.split_last()?;
     let format = if declaration.variadic {
         last
@@ -143,9 +151,22 @@ pub(crate) fn emit_format(out: &mut String, abi: &NativeAbi, var: usize) -> Opti
     }
 }
 
-pub(crate) fn emit_words(out: &mut String, args: OptionalArgs, list: &str, offset: u32) {
+/// Writes the optional arguments into `words`, as arm64 code expects them. There are none if the
+/// condition is false.
+pub(crate) fn emit_words(
+    out: &mut String,
+    args: OptionalArgs,
+    list: &str,
+    offset: u32,
+    condition: &str,
+) {
+    let list_args = match args {
+        OptionalArgs::Printf(i) => format!("xp_list_args(a{i}"),
+        OptionalArgs::PrintfObject(i) => format!("xp_list_object_args(a{i}"),
+        _ => String::new(),
+    };
     let count = match args {
-        OptionalArgs::Printf(i) => format!("xp_list_args(a{i}, 0)"),
+        OptionalArgs::Printf(_) | OptionalArgs::PrintfObject(_) => format!("{list_args}, 0)"),
         OptionalArgs::Scanf(i) => format!("xp_count_scanf_args(a{i})"),
         OptionalArgs::UntilNull => format!("xp_count_until_null({list})"),
         OptionalArgs::Integers => MAX_INTEGER_ARGS.to_string(),
@@ -153,12 +174,15 @@ pub(crate) fn emit_words(out: &mut String, args: OptionalArgs, list: &str, offse
     let first = offset / 8;
     let _ = writeln!(
         out,
-        "\tsize_t count = {count};\n\t_Alignas(16) uint64_t words[{first} + count + 1];"
+        "\tsize_t count = {condition} ? {count} : 0;\n\t_Alignas(16) uint64_t words[{first} + count + 1];"
     );
     let _ = match args {
-        OptionalArgs::Printf(i) => {
-            writeln!(out, "\txp_read_printf_args(words + {first}, count, a{i}, {list});")
-        }
+        OptionalArgs::Printf(_) | OptionalArgs::PrintfObject(_) => writeln!(
+            out,
+            "\tuint8_t kinds[count + 1];\n\t__builtin_memset(kinds, XP_INTEGER_ARG, sizeof(kinds));\n\
+             \tif (count) {list_args}, kinds);\n\
+             \txp_read_printf_args(words + {first}, count, kinds, {list});"
+        ),
         _ => writeln!(out, "\txp_read_integer_args(words + {first}, count, {list});"),
     };
 }

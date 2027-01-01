@@ -37,6 +37,9 @@ int format(char *out, size_t n, int a, double b, const char *c, long d, float e)
 int own_variadic(char *out, size_t n);
 int print_to(char *out, size_t n, const char *f, ...) __attribute__((format(printf, 3, 4)));
 int print_list(char *out, size_t n, const char *f, va_list args) __attribute__((format(printf, 3, 0)));
+typedef void *xp_format;
+int print_object(char *out, size_t n, xp_format f, ...);
+int print_object_list(char *out, size_t n, xp_format f, va_list args);
 int scan(const char *text, const char *f, ...) __attribute__((format(scanf, 2, 3)));
 int print_long_double(char *out, size_t n, long double x);
 long double scan_long_double(const char *text);
@@ -71,6 +74,7 @@ three native_apply(shifter *f, three x);
 shifter *native_pick(int i);
 void native_vlog(void *out, const char *format, va_list args) __attribute__((format(printf, 2, 0)));
 void native_log(logger *log, void *out);
+int native_print_object(char *out, size_t n, xp_format f, va_list args);
 int native_count(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void native_fill(size_t n, long double *v ARRAY(n));
 long checked_switch(int i);

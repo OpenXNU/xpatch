@@ -72,7 +72,8 @@ pub fn emit_glue_c(req: &GlueRequest<'_>) -> String {
     let has_format_object = |name: &String| {
         req.abis.funcs[name].declaration.params.iter().any(|param| param == FORMAT_OBJECT)
     };
-    if req.natives.iter().any(has_format_object) {
+    let exported = req.exports.iter().map(|export| &export.function);
+    if req.natives.iter().chain(exported).any(has_format_object) {
         out.push_str(FORMAT_OBJECTS_C);
     }
     if req.natives.iter().any(|name| is_format_method(&name)) {
@@ -165,8 +166,9 @@ fn emit_to_translated(out: &mut String, bridge: &Bridge<'_>) {
     let mut converter = Converter::new(abi);
     for (i, param) in abi.layout.params.iter().enumerate() {
         if let (TypeKind::VaList, Some(args)) = (abi.types.params[i], abi.optional_args) {
-            emit_words(out, args, &format!("a{i}"), 0);
-            let _ = writeln!(out, "\tvoid *p{i} = words;");
+            let _ = writeln!(out, "\tvoid *p{i} = xp_arm64_list(a{i});");
+            emit_words(out, args, &format!("a{i}"), 0, &format!("!p{i}"));
+            let _ = writeln!(out, "\tif (!p{i}) p{i} = words;");
             emit_copy(out, param.place, &format!("p{i}"), Direction::ToCpu);
         } else {
             emit_param_to_cpu(out, &mut converter, i, param, &param_type(function, i));
@@ -197,7 +199,7 @@ fn emit_stack(out: &mut String, abi: &NativeAbi) {
     if let (Some(offset), Some(args)) = (abi.layout.variadic_offset, abi.optional_args) {
         let last = abi.layout.params.len() - 1;
         let _ = writeln!(out, "\tva_list rest;\n\tva_start(rest, a{last});");
-        emit_words(out, args, "rest", offset);
+        emit_words(out, args, "rest", offset, "true");
         out.push_str("\tva_end(rest);\n\tcpu->sp = (uintptr_t)words;\n");
     } else {
         let bytes = abi.layout.stack_bytes.max(1);

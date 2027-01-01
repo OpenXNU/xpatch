@@ -179,6 +179,17 @@ int print_to(char *out, size_t n, const char *f, ...)
 	return r;
 }
 
+int print_object_list(char *out, size_t n, void *f, va_list args) { return vsnprintf(out, n, f, args); }
+
+int print_object(char *out, size_t n, void *f, ...)
+{
+	va_list args;
+	va_start(args, f);
+	int r = native_print_object(out, n, f, args);
+	va_end(args);
+	return r;
+}
+
 int scan(const char *text, const char *f, ...)
 {
 	va_list args;
