@@ -53,13 +53,20 @@ impl Parser<'_> {
             self.pop_params()?
         };
         let values: Vec<_> = result.iter().flat_map(Type::values).collect::<Option<_>>()?;
-        (values.len() < 2 || !values.iter().any(|value| value.is_maybe_large)).then_some(())?;
+        let is_unclear = |value: &Layout| value.is_maybe_large || value.is_address;
+        (values.len() < 2 || !values.iter().any(is_unclear)).then_some(())?;
+        // The name does not tell if a protocol is only for classes. Their objects are returned in
+        // the first register instead of memory.
+        let can_be_object = values.iter().any(|value| value.is_address);
         let direct = values.into_iter().filter(|value| !value.is_address).collect();
         let registers = Layout::of_struct(direct).registers();
         let mut results = if can_throw { ERROR } else { RegSet::EMPTY };
         if !registers.is_indirect() {
             results |= first(registers.integers.len(), RegSet::gp);
             results |= first(registers.floats, RegSet::vec);
+        }
+        if can_be_object {
+            results |= first(1, RegSet::gp);
         }
         Some(results)
     }
@@ -70,5 +77,25 @@ pub(in crate::swift) fn first(count: usize, registers: fn(RangeInclusive<u8>) ->
     match count.checked_sub(1) {
         Some(last) => registers(0..=last as u8),
         None => RegSet::EMPTY,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_from_names() {
+        let known = [
+            ("$s7Library4MakeP4pathxSS_tcfCTq", first(1, RegSet::gp)),
+            ("$s7Library4MakeP4pathxSS_tKcfCTq", first(1, RegSet::gp) | ERROR),
+            ("$s7Library4MakeP5countSiyFTq", first(1, RegSet::gp)),
+            ("$s7Library4MakeP4nameSSyFTq", first(2, RegSet::gp)),
+            ("$s7Library4MakeP4stopyyFTq", RegSet::EMPTY),
+        ];
+        for (name, expected) in known {
+            assert_eq!(results(name, &OwnTypes::default()), Some(expected), "{name}");
+        }
+        assert_eq!(results("$s7Library4MakeP4bothx_SityFTq", &OwnTypes::default()), None);
     }
 }
