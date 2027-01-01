@@ -67,7 +67,7 @@ impl Image {
             cache.borrow(&mut commands, &imports, &outside, &lazy_libraries, &objc.pointers)?;
         functions.extend(borrowed.copied_stubs);
         functions.extend(own_stubs);
-        functions.extend(symbols::in_lazy_sections(&commands.sections, &outside.called));
+        functions.extend(outside.lazy_functions(cache, &commands.sections));
         let pointed = borrowed.fixups.iter().filter_map(|fixup| match *fixup {
             Fixup::Rebase { target, .. } => Some(target),
             _ => None,
@@ -85,6 +85,7 @@ impl Image {
             reexports,
             stubs,
             fixups: borrowed.fixups,
+            lost_pointers: borrowed.lost_pointers,
             optional_imports: imports.optional,
             local_names,
             exceptions,

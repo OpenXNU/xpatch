@@ -1,11 +1,15 @@
 //! Finds everything outside of a library that its code uses directly.
 use super::file::Cache;
 use crate::parse::{MachoError, Section};
+use crate::symbols::in_lazy_sections;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const INSN_BYTES: u64 = 4;
 const PACIBSP: [u8; 4] = 0xd503_237f_u32.to_le_bytes();
 const RET: u32 = 0xd65f_03c0;
+const RET_MASK: u32 = 0xfeff_f000;
+const TRAP: u32 = 0xd420_0000;
+const TRAP_MASK: u32 = 0xffe0_001f;
 const MAX_HELPER_BYTES: u64 = 16 * INSN_BYTES;
 const PAGE_BYTES: u64 = 4096;
 pub(super) const REGISTERS: usize = 32;
@@ -23,6 +27,7 @@ pub(super) enum Step {
     Load { to: usize, from: usize, offset: u64 },
     Jump { target: u64, returns: bool },
     JumpToRegister(usize),
+    CallRegister,
     Changes(usize),
     Other,
 }
@@ -50,8 +55,10 @@ pub(super) fn step(insn: u32, addr: u64) -> Step {
     } else if insn & 0x7c00_0000 == 0x1400_0000 {
         let distance = sign_extend(insn & 0x3ff_ffff, 26) * INSN_BYTES as i64;
         Step::Jump { target: addr.wrapping_add_signed(distance), returns: insn >> 31 != 0 }
-    } else if insn & 0xfe9f_f000 == 0xd61f_0000 {
+    } else if insn & 0xfebf_f000 == 0xd61f_0000 {
         Step::JumpToRegister(from)
+    } else if insn & 0xfebf_f000 == 0xd63f_0000 {
+        Step::CallRegister
     } else if insn & 0x1c00_0000 == 0x1000_0000
         || insn & 0x0e00_0000 == 0x0a00_0000
         || insn & 0x0e40_0000 == 0x0840_0000
@@ -60,6 +67,14 @@ pub(super) fn step(insn: u32, addr: u64) -> Step {
     } else {
         Step::Other
     }
+}
+
+/// Whether the next instruction is not reached from this one.
+fn ends_code(insn: u32, addr: u64) -> bool {
+    insn == 0
+        || insn & RET_MASK == RET & RET_MASK
+        || insn & TRAP_MASK == TRAP
+        || matches!(step(insn, addr), Step::Jump { returns: false, .. } | Step::JumpToRegister(_))
 }
 
 /// What a jump out of the library leads to.
@@ -200,6 +215,19 @@ impl Cache {
 }
 
 impl Outside {
+    /// The functions that load libraries are not listed. Data can look like a call of them.
+    pub(super) fn lazy_functions(&self, cache: &Cache, sections: &[Section]) -> Vec<u64> {
+        let starts_function = |&addr: &u64| {
+            let before = addr - INSN_BYTES;
+            let Ok(bytes) = cache.read(before, INSN_BYTES) else {
+                return false;
+            };
+            sections.iter().any(|section| section.addr == addr)
+                || words(&bytes, before).all(|(addr, insn)| ends_code(insn, addr))
+        };
+        in_lazy_sections(sections, &self.called).filter(starts_function).collect()
+    }
+
     /// Assembly code can call functions that the library does not list, and data can point to them.
     pub(super) fn local_functions(
         &self,
@@ -236,11 +264,15 @@ mod tests {
         assert_eq!(step(0xf940_0230, addr), Step::Load { to: 16, from: 17, offset: 0 });
         assert_eq!(step(0xd71f_0a11, addr), Step::JumpToRegister(16));
         assert_eq!(step(0xd61f_0200, addr), Step::JumpToRegister(16));
+        assert_eq!(step(0xd73f_0a11, addr), Step::CallRegister);
         assert_eq!(
             step(0x97ff_ffff, addr),
             Step::Jump { target: addr - INSN_BYTES, returns: true }
         );
         assert_eq!(step(0xaa01_03e8, addr), Step::Changes(8));
         assert_eq!(step(0xf900_0230, addr), Step::Other);
+        let (ret, retab, brk) = (RET, 0xd65f_0fff, 0xd438_8e20);
+        assert!([ret, retab, brk].iter().all(|&insn| ends_code(insn, addr)));
+        assert!(!ends_code(0x3670_0048, addr));
     }
 }

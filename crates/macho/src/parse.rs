@@ -95,6 +95,8 @@ pub struct Image {
     /// Stubs of the function that touches the pages of large stack frames, and pointers to it.
     pub stack_checks: BTreeSet<u64>,
     pub fixups: Vec<Fixup>,
+    /// Pointers of a library in a cache that lead to something without a name, and where to.
+    pub lost_pointers: Vec<(u64, u64)>,
     pub has_imports: bool,
     pub foreign_imports: BTreeSet<String>,
     /// Imports that are null if they do not exist.
@@ -140,6 +142,7 @@ pub(crate) struct Contents<'a> {
     /// See `ObjC`.
     pub direct_selectors: BTreeMap<u64, u64>,
     pub method_offsets: BTreeMap<u64, u64>,
+    pub lost_pointers: Vec<(u64, u64)>,
 }
 
 impl Image {
@@ -154,7 +157,9 @@ impl Image {
             )));
         }
         let cmds = parse_commands(header, data, |segment| segment_content(data, segment))?;
-        let functions = cmds.functions(data)?;
+        let mut functions = cmds.functions(data)?;
+        functions.extend(symbols::lazy_functions(data, cmds.symtab, &cmds.sections)?);
+        functions.sort_unstable();
         let exports = cmds.regular_exports(data)?;
         let weak_exports = symbols::weak_exports(cmds.exports(data)?)?;
         let absolute_exports = symbols::absolute_exports(cmds.exports(data)?)?;
@@ -184,6 +189,7 @@ impl Image {
             lazy_libraries,
             direct_selectors: BTreeMap::new(),
             method_offsets: BTreeMap::new(),
+            lost_pointers: Vec::new(),
         }
         .into_image()
     }
@@ -317,6 +323,7 @@ impl Contents<'_> {
             thread_vars,
             initializers,
             exceptions: self.exceptions,
+            lost_pointers: self.lost_pointers,
             segments: cmds.segments,
             sections: cmds.sections,
             text_addr: text.0,

@@ -131,6 +131,8 @@ fn add_import_table(
 pub(super) struct Borrowed {
     pub copied_stubs: Vec<u64>,
     pub fixups: Vec<Fixup>,
+    /// Pointers and where they lead to, which is nothing that a library offers.
+    pub lost_pointers: Vec<(u64, u64)>,
 }
 
 impl Outside {
@@ -359,16 +361,15 @@ impl Cache {
             reserved1: 0,
             reserved2: 0,
         }));
-        let pointers = fixups.into_iter().map(|(vmaddr, target)| {
-            self.fixup(vmaddr, target, imports, &is_known).ok_or_else(|| {
-                let place = without_tag(target);
-                MachoError::invalid(format!(
-                    "the pointer at {vmaddr:#x} leads to {place:#x}, which has no name"
-                ))
-            })
-        });
-        let mut fixups = pointers.collect::<Result<Vec<_>, _>>()?;
+        let (mut found, mut lost_pointers) = (Vec::new(), Vec::new());
+        for (vmaddr, target) in fixups {
+            match self.fixup(vmaddr, target, imports, &is_known) {
+                Some(fixup) => found.push(fixup),
+                None => lost_pointers.push((vmaddr, without_tag(target))),
+            }
+        }
+        let mut fixups = found;
         fixups.extend(add_import_table(self, &mut commands.segments, imports, outside));
-        Ok(Borrowed { copied_stubs, fixups })
+        Ok(Borrowed { copied_stubs, fixups, lost_pointers })
     }
 }

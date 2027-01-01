@@ -92,7 +92,9 @@ impl Cache {
                     registers[to] = registers[from].map(|base| base + offset);
                 }
                 Step::Load { to, .. } | Step::Changes(to) => registers[to] = None,
-                Step::Jump { returns: true, .. } => registers = [None; REGISTERS],
+                Step::Jump { returns: true, .. } | Step::CallRegister => {
+                    registers = [None; REGISTERS];
+                }
                 Step::Jump { .. } | Step::JumpToRegister(_) => break,
                 Step::Other => {}
             }
