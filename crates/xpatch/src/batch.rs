@@ -24,10 +24,9 @@ pub fn cmd_build_libraries(
     opts: &BuildOpts,
 ) -> Result<()> {
     libraries.remember_methods()?;
-    let mut queue = names
-        .iter()
-        .map(|name| Ok((libraries.code_bytes(name)?, name)))
-        .collect::<Result<Vec<_>>>()?;
+    // Files that cannot be read fail later, without stopping the others.
+    let size = |name: &PathBuf| libraries.code_bytes(name).unwrap_or_default();
+    let mut queue: Vec<_> = names.iter().map(|name| (size(name), name)).collect();
     // The cores have work until the end if the small ones come last.
     queue.sort_by_key(|&(bytes, _)| Reverse(bytes));
     let memory = Budget::new(MAX_CODE_BYTES);
