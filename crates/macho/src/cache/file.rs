@@ -27,6 +27,8 @@ const MAX_STRING_BYTES: u64 = 1 << 17;
 pub struct Cache {
     pub(super) contents: Contents,
     images: BTreeMap<String, u64>,
+    /// Frameworks can also be linked without their version.
+    short_names: BTreeMap<String, u64>,
     /// The address of the first selector.
     pub(super) selectors: u64,
     pub(super) libraries: RwLock<BTreeMap<String, Arc<Library>>>,
@@ -124,6 +126,11 @@ impl Contents {
     }
 }
 
+fn without_version(name: &str) -> Option<String> {
+    let (framework, version) = name.rsplit_once("/Versions/")?;
+    Some(format!("{framework}/{}", version.split_once('/')?.1))
+}
+
 impl Cache {
     /// Opens the first file, the others have to be next to it.
     pub fn open(path: &Path) -> Result<Self, MachoError> {
@@ -148,6 +155,10 @@ impl Cache {
         let objc = header.objc_opts_offset.get(LE);
         let mut cache = Self {
             contents: Contents::default(),
+            short_names: images
+                .iter()
+                .filter_map(|(name, &start)| Some((without_version(name)?, start)))
+                .collect(),
             images,
             selectors: 0,
             variants: BTreeMap::new(),
@@ -197,12 +208,16 @@ impl Cache {
     }
 
     pub(super) fn start_of(&self, name: &str) -> Result<u64, MachoError> {
-        let start = self.images.get(name).copied();
-        start.ok_or_else(|| MachoError::invalid(format!("{name} is not in the shared cache")))
+        self.find(name)
+            .ok_or_else(|| MachoError::invalid(format!("{name} is not in the shared cache")))
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.images.contains_key(name)
+        self.find(name).is_some()
+    }
+
+    fn find(&self, name: &str) -> Option<u64> {
+        self.images.get(name).or_else(|| self.short_names.get(name)).copied()
     }
 
     /// The file with this address, whose offsets the load commands of a library use.
@@ -297,5 +312,19 @@ impl Cache {
         let is_aligned = addr.is_multiple_of(POINTER_BYTES);
         let has_target = !is_aligned || self.has_variants(addr);
         Ok(!has_target && self.read(addr, POINTER_BYTES)?.iter().all(|&byte| byte == 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_version;
+
+    #[test]
+    fn frameworks_have_a_name_without_a_version() {
+        let name =
+            without_version("/S/Kit.framework/Versions/A/Frameworks/B.framework/Versions/C/B");
+        let expected = "/S/Kit.framework/Versions/A/Frameworks/B.framework/B";
+        assert_eq!(name.as_deref(), Some(expected));
+        assert_eq!(without_version("/usr/lib/libz.1.dylib"), None);
     }
 }
