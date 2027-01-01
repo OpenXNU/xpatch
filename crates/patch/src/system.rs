@@ -11,10 +11,11 @@ use std::sync::LazyLock;
 use std::{env, fs, io};
 
 /// Declarations of functions from macOS, each on a line of its own.
-const HEADERS: [&str; 8] = [
+const HEADERS: [&str; 9] = [
     include_str!("../api/system/c_library.h"),
     include_str!("../api/system/posix.h"),
     include_str!("../api/system/dispatch.h"),
+    include_str!("../api/system/lowest.h"),
     include_str!("../api/system/libraries.h"),
     FENV_H,
     include_str!("../api/system/frameworks.h"),

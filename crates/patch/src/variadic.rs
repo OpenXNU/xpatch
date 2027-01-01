@@ -25,8 +25,21 @@ pub enum OptionalArgs {
     Integers,
 }
 
-const INTEGER_ARGS: [&str; 7] =
-    ["fcntl", "ioctl", "open", "openat", "sem_open", "semctl", "shm_open"];
+const INTEGER_ARGS: [&str; 13] = [
+    "__fcntl",
+    "__fcntl_nocancel",
+    "fcntl",
+    "guarded_open_dprotected_np",
+    "guarded_open_np",
+    "ioctl",
+    "open",
+    "open_dprotected_np",
+    "openat",
+    "openat_dprotected_np",
+    "sem_open",
+    "semctl",
+    "shm_open",
+];
 const INTEGER_ARGS_ANNOTATION: &str = "\"xpatch integer args\"";
 const MAX_INTEGER_ARGS: usize = 8;
 
