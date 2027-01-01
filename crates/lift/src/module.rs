@@ -6,7 +6,7 @@ use crate::plan::{ModulePlan, plan_module};
 use crate::ret_shape::direct_symbol;
 use crate::typed_sends;
 use crate::undeclared::{Undeclared, find_undeclared};
-use crate::{cpu, pointer_calls, shared};
+use crate::{cpu, pointer_calls, set_jump, shared};
 use abi::{Convention, DecodedFn, EntryAbi, NativeCallRegs, Outside, SwiftFunctions};
 use arm64::RegSet;
 use ir::{INTRINSIC_DECLS, IrBuilder, LiftError};
@@ -76,8 +76,9 @@ pub fn emit_module(
         convention,
         swift: &swift,
     };
-    let ModulePlan { program, function_pointers, pointed, unknown_selectors } =
+    let ModulePlan { mut program, function_pointers, pointed, unknown_selectors } =
         plan_module(image, decoded, &outside, &callable.untyped.values().copied().collect())?;
+    set_jump::keep_frames(&mut program, decoded, &native_layouts);
     let addresses = Addresses::new(image, &pointed, &program, decoded);
 
     let mut ir = emit_header(cpu_attributes);
@@ -147,6 +148,7 @@ fn emit_header(cpu_attributes: &str) -> IrBuilder {
     ir.raw_line(TARGET_HEADER);
     ir.raw_line(INTRINSIC_DECLS);
     ir.raw_line(&format!("declare void @{CALL_POINTER}(ptr, i64)"));
+    set_jump::emit_declarations(&mut ir);
     ir.raw_line(&format!("attributes #0 = {{ uwtable \"no-builtins\" {cpu_attributes} }}"));
     ir
 }

@@ -47,6 +47,7 @@ long double long_double(long double x, double y);
 long double call_long_double(long double a, long double b);
 long argument_address(long a, long b, long c, long d, long e, long f, long g, long h, long i, long j);
 long stop_if_negative(long x);
+long retry(long n);
 extern _Thread_local int thread_counter;
 long count_in_thread(long n);
 long read_shared(void);

@@ -3,7 +3,7 @@ use crate::exceptions::{emit_landing_pads, unwind_label};
 use crate::pointer_calls::Callee;
 use crate::ret_shape::{RetShape, direct_symbol, reg_type};
 use crate::slots::emit_slots;
-use crate::{async_functions, cpu, pointer_calls, select_chain, swift_calls};
+use crate::{async_functions, cpu, pointer_calls, select_chain, set_jump, swift_calls};
 use abi::{AsyncArgs, Convention, DecodedFn, FnPlan, ProgramPlan};
 use arm64::{INSN_BYTES, PhysReg, RegSet};
 use ir::ops::BinOp;
@@ -186,8 +186,12 @@ impl Resolver for FnResolver<'_> {
         } else if tail && self.plan.async_abi.is_some() && self.is_async(target) {
             return self.emit_async_jump(env, target);
         } else if let Some((name, layout)) = self.ctx.native_layouts.get(&target) {
-            let args = layout.uses_stack().then(|| self.stack_args(&mut env.ir, tail));
-            cpu::emit_native_call(&mut env.ir, name, layout, args);
+            if set_jump::is_set_jump(name) {
+                set_jump::emit_call(&mut env.ir, name, layout);
+            } else {
+                let args = layout.uses_stack().then(|| self.stack_args(&mut env.ir, tail));
+                cpu::emit_native_call(&mut env.ir, name, layout, args);
+            }
         } else if let Some(name) = self.ctx.shared.get(&target) {
             self.emit_unknown_call(env, &Callee::Import(name), tail);
         } else if let Some(name) = self.ctx.untyped.get(&target) {

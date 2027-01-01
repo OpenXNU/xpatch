@@ -284,3 +284,21 @@ long double call_measure(measure_t x)
 	point_t p = native_point((point_t){ x.value, 2 }, x);
 	return p.re * 10 + p.im;
 }
+
+static __attribute__((noinline)) void jump_back(long *place, long code)
+{
+	volatile long overwritten[40];
+	for (int i = 0; i < 40; i++) overwritten[i] = code;
+	longjmp(place, (int)overwritten[39]);
+}
+
+long retry(long n)
+{
+	long place[64];
+	volatile long sum = 0;
+	long kept = triple(n);
+	long code = setjmp(place);
+	sum += code + 1;
+	if (code < n) jump_back(place, code + 1);
+	return sum * 1000 + kept;
+}

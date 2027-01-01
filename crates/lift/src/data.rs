@@ -1,6 +1,7 @@
 use crate::addresses::{Addresses, HEADER, external_symbol, offset};
 use crate::exceptions::{emit_type_infos, used_symbols};
 use crate::func::segment_symbol;
+use crate::set_jump::is_set_jump;
 use core::fmt::Write as _;
 use core::ops::Range;
 use ir::{DECLARED_FUNCTIONS, IrBuilder, LiftError};
@@ -148,7 +149,7 @@ fn emit_externals(
     for name in names {
         let symbol = external_symbol(name);
         let is_own = own.contains(name) && !is_personality(name) && !retains.contains(name);
-        if is_own || DECLARED_FUNCTIONS.contains(&name) {
+        if is_own || DECLARED_FUNCTIONS.contains(&name) || is_set_jump(name) {
             continue;
         }
         let linkage =

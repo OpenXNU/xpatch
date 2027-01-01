@@ -12,6 +12,7 @@ mod plan;
 mod pointer_calls;
 mod ret_shape;
 mod select_chain;
+mod set_jump;
 mod shared;
 mod slots;
 mod swift_calls;

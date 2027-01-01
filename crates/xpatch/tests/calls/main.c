@@ -84,6 +84,7 @@ static void run_stack(int translated, FILE *out)
 	fprintf(out, "%ld %d ", F(array_of_known_size)(9), F(different_call_sites)());
 	for (long k = 0; k < 40; k++) fprintf(out, "%ld ", F(masked_indexes)(k * k, k - 7));
 	fprintf(out, "%ld ", F(many_calls)(3000000));
+	fprintf(out, "%ld ", F(retry)(5));
 	fprintf(out, "%ld\n", F(argument_address)(1, 0, 0, 0, 0, 0, 0, 0, 3, 4));
 	int code = setjmp(stopped);
 	if (code == 0) {
