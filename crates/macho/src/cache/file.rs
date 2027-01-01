@@ -21,7 +21,8 @@ const HIGH_BITS: u32 = 56;
 const SLIDE_VERSION: u32 = 5;
 /// Where the header of the prepared Objective-C data has the offset of the first selector.
 const FIRST_SELECTOR: u64 = 48;
-const MAX_STRING_BYTES: u64 = 1 << 16;
+const SHORT_STRING_BYTES: u64 = 1 << 8;
+const MAX_STRING_BYTES: u64 = 1 << 17;
 
 /// The file in which macOS keeps its libraries, with all of its parts.
 pub struct Cache {
@@ -213,14 +214,22 @@ impl Cache {
         Ok(bytes.to_vec())
     }
 
-    /// A string with the zero at its end.
+    /// A string with the zero at its end. `object` only reads strings of a few kilobytes, and the
+    /// types of Objective-C can be longer.
     pub(super) fn string(&self, addr: u64) -> Result<Vec<u8>, MachoError> {
-        let mapping = self.mapping(addr)?;
-        let offset = mapping.offset + (addr - mapping.addrs.start);
-        let end = offset + (mapping.addrs.end - addr).min(MAX_STRING_BYTES);
-        let bytes = self.parts[mapping.part].read_bytes_at_until(offset..end, 0);
-        let bytes = bytes.map_err(|()| MachoError::invalid("string without an end"))?;
-        Ok([bytes, &[0]].concat())
+        let available = self.mapping(addr)?.addrs.end - addr;
+        let mut len = SHORT_STRING_BYTES;
+        loop {
+            let mut bytes = self.read(addr, len.min(available))?;
+            if let Some(end) = bytes.iter().position(|&byte| byte == 0) {
+                bytes.truncate(end + 1);
+                return Ok(bytes);
+            }
+            if len >= available.min(MAX_STRING_BYTES) {
+                return Err(MachoError::invalid(format!("no end of the string at {addr:#x}")));
+            }
+            len *= 8;
+        }
     }
 
     /// The addresses and values of all pointers in a range.

@@ -24,6 +24,9 @@ const SEND_FUNCTION: &str = "objc_msgSend";
 /// These libraries contain copies of the function, so that all code is near one of them.
 const SEND_COPIES: &str = "/usr/lib/objc/libobjcMsgSend";
 const VTABLE_HEADER_BYTES: u64 = 16;
+/// `Any` and `AnyObject` of Swift. Their symbols are in front of the address that pointers use.
+const EXISTENTIAL_TYPES: [&str; 2] = ["$sypN", "$syXlN"];
+const EXISTENTIAL_HEADER_BYTES: u64 = 8;
 
 /// What a library offers to others.
 pub(super) struct Library {
@@ -66,7 +69,12 @@ impl Imports {
             let is_table = table.name.starts_with(VTABLE_PREFIX) || table.name == EXCEPTION_TABLE;
             is_table.then_some((table, VTABLE_HEADER_BYTES))
         };
-        self.at(addr).map(|import| (import, 0)).or_else(table)
+        let existential = || {
+            let ty = self.at(addr.checked_sub(EXISTENTIAL_HEADER_BYTES)?)?;
+            let is_type = EXISTENTIAL_TYPES.contains(&ty.name.as_str());
+            is_type.then_some((ty, EXISTENTIAL_HEADER_BYTES))
+        };
+        self.at(addr).map(|import| (import, 0)).or_else(table).or_else(existential)
     }
 }
 
