@@ -1,5 +1,6 @@
 //! Mangled names in metadata contain references to other metadata.
 use super::Metadata;
+use super::generics::INVERTED_PROTOCOLS;
 use super::references::{References, WORD};
 use crate::parse::{MachoError, Section};
 
@@ -73,7 +74,19 @@ impl Metadata<'_> {
         let flags = self.refs.word(start)?;
         let levels = u64::from(flags & LEVELS);
         let requirements = start + WORD + levels * COUNT_BYTES + params;
-        self.read_requirements(requirements.next_multiple_of(WORD), flags >> LEVELS_BITS)
+        let requirements = requirements.next_multiple_of(WORD);
+        let mut at = self.read_requirements(requirements, flags >> LEVELS_BITS)?;
+        while self.is_inverted_requirement(at)? {
+            at = self.read_requirements(at, 1)?;
+        }
+        Ok(at)
+    }
+
+    /// Swift does not always count the ones for `~Copyable` and `~Escapable`. As a reference in a
+    /// name, this kind is not used.
+    fn is_inverted_requirement(&self, at: u64) -> Result<bool, MachoError> {
+        Ok(self.refs.word(at).is_ok_and(|kind| kind == INVERTED_PROTOCOLS)
+            && self.refs.peek(at + WORD)?.is_some_and(|name| name < at))
     }
 
     /// Returns the address after the name.

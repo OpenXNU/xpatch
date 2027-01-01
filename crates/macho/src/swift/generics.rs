@@ -13,7 +13,7 @@ const HAS_VALUES: u16 = 4;
 const REQUIREMENT_KIND: u32 = 0x1f;
 const PROTOCOL: u32 = 0;
 const SAME_CONFORMANCE: u32 = 3;
-const INVERTED_PROTOCOLS: u32 = 5;
+pub(super) const INVERTED_PROTOCOLS: u32 = 5;
 const LAYOUT: u32 = 0x1f;
 
 const PATTERN_HAS_EXTRA_DATA: u32 = 1;
