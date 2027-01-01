@@ -17,6 +17,8 @@ const ANY_CPU: [&str; 2] = ["-march=penryn", "-mtune=skylake"];
 /// Smaller parts do not make the build faster, because functions are copied between them.
 const INSNS_PER_PART: u64 = 8_000;
 const MAX_PARTS: usize = 256;
+pub const MAX_OPT_LEVEL: u8 = 2;
+const RUST_OPT_LEVEL: u8 = 3;
 /// 32 bytes. Without it, the speed of a loop can change by half when other code gets longer.
 pub const ALIGN_FUNCTIONS: [&str; 2] = ["-mllvm", "-align-all-functions=5"];
 const BITCODE: [&[u8]; 2] = [b"BC\xc0\xde", b"\xde\xc0\x17\x0b"];
@@ -95,7 +97,8 @@ pub fn compile_patch(
     }
     let out = compiler.tmp.join(object);
     let mut cmd = compiler.rustc()?;
-    cmd.arg("-Copt-level=3");
+    let level = if opts.opt_level < MAX_OPT_LEVEL { opts.opt_level } else { RUST_OPT_LEVEL };
+    cmd.arg(format!("-Copt-level={level}"));
     if let Some(cpu) = &opts.cpu {
         cmd.arg(format!("-Ctarget-cpu={cpu}"));
     }
@@ -104,7 +107,7 @@ pub fn compile_patch(
 }
 
 fn compile(mut cmd: Command, source: &Path, out: PathBuf, opts: &BuildOpts) -> Job {
-    cmd.arg("-O2");
+    cmd.arg(format!("-O{}", opts.opt_level));
     match opts.lto {
         Lto::Off => {}
         Lto::Full => _ = cmd.arg("-flto"),

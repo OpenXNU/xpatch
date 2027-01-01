@@ -219,6 +219,7 @@ You can pass function pointers to a patch or return them. If the type of the poi
 * `--native-library <library>`: a library of the shared cache that is not translated, by its path in macOS. Can be repeated. Use this to translate macOS itself: all other libraries of the cache are then expected to be translated too, and are called directly.
 * `--libcxx <library>`: use a [translated libc++](#c) for C++ code.
 * `--no-lto`: disable link-time optimization.
+* `--opt-level <0|1|2>`: lower levels build much faster, but the library is slower. Use them while you try out patches. They also disable link-time optimization. The default is 2.
 * `--jobs <n>`: the number of threads. By default, xpatch uses one for each core. The library does not depend on it.
 * `--verbose`: list all undeclared functions that are used through pointers.
 

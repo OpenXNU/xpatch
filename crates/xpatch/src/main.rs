@@ -27,7 +27,7 @@ use method_types::TypeSources;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::{process, thread};
-use toolchain::Lto;
+use toolchain::{Lto, MAX_OPT_LEVEL};
 
 #[derive(Parser)]
 #[command(name = "xpatch", about = "Translates arm64 programs and libraries for macOS to x86_64")]
@@ -104,6 +104,11 @@ enum Command {
         types: TypeSources,
         #[arg(long)]
         no_lto: bool,
+        /// Lower levels build much faster, but the new file is slower. They also disable link-time
+        /// optimization
+        #[arg(short = 'O', long, value_name = "LEVEL", default_value_t = MAX_OPT_LEVEL,
+              value_parser = clap::value_parser!(u8).range(0..=i64::from(MAX_OPT_LEVEL)))]
+        opt_level: u8,
         /// A translated libc++, which programs written in C++ need. It is copied into the app, or
         /// next to the new file
         #[arg(long, value_name = "LIBRARY")]
@@ -156,6 +161,7 @@ fn run(cli: Cli) -> Result<()> {
             cpu,
             types,
             no_lto,
+            opt_level,
             libcxx,
             jobs,
             verbose,
@@ -165,7 +171,7 @@ fn run(cli: Cli) -> Result<()> {
             output,
         } => {
             let cpu = build::select_cpu(cpu);
-            let lto = if no_lto { Lto::Off } else { Lto::Full };
+            let lto = if no_lto || opt_level < MAX_OPT_LEVEL { Lto::Off } else { Lto::Full };
             let jobs =
                 jobs.or_else(|| thread::available_parallelism().ok()).map_or(1, NonZero::get);
             let is_bundle = library.is_dir();
@@ -177,6 +183,7 @@ fn run(cli: Cli) -> Result<()> {
             let libcxx = libcxx.map(|path| Libcxx::read(path, directory)).transpose()?;
             let opts = build::BuildOpts {
                 lto,
+                opt_level,
                 jobs,
                 cpu,
                 types,

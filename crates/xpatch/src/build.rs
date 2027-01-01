@@ -29,6 +29,7 @@ const HALF_CONVERSIONS_C: &str = include_str!("half_conversions.c");
 #[derive(Clone)]
 pub struct BuildOpts {
     pub lto: Lto,
+    pub opt_level: u8,
     /// The number of commands and threads that run at the same time.
     pub jobs: usize,
     /// Without one, the code runs on all CPUs.
