@@ -17,6 +17,7 @@ mod messages;
 mod noreturn;
 mod outlined;
 mod plan_error;
+mod prologue;
 mod register_use;
 mod registers;
 mod saved_stack;

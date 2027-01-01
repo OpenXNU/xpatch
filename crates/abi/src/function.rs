@@ -1,5 +1,6 @@
 use crate::exits::{Surroundings, leave_by_jumps};
 use crate::liveness::CALLEE_SAVED;
+use crate::prologue::use_stack_pointer;
 use crate::saved_vectors::mark_saved_vectors;
 use crate::signatures::remove_signatures;
 use arm64::{INSN_BYTES, Reg, RegSet, Shift, SpReg, Width};
@@ -70,6 +71,7 @@ impl DecodedFn {
     ) -> Self {
         leave_by_jumps(&mut insns, around);
         remove_signatures(&mut insns);
+        use_stack_pointer(&mut insns);
         remove_markers(&mut insns);
         remove_cleared_halves(&mut insns);
         remove_saved_return_addresses(&mut insns);

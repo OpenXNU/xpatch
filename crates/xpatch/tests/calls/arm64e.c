@@ -55,7 +55,16 @@ FUNCTION(checked_frame,
 FUNCTION(called_label,
 	"stp x29, x30, [sp, #-16]!\n bl Ladd\n bl Ladd\n ldp x29, x30, [sp], #16\n ret\n"
 	"Ladd: add x0, x0, x0, lsl #1\n add x0, x0, #1\n ret\n");
+
+/* A copy of the stack pointer becomes the frame pointer. */
+FUNCTION(copied_stack_pointer,
+	"sub x9, sp, #32\n sub sp, sp, #64\n st1 {v8.4s, v9.4s}, [x9], #32\n"
+	"stp x29, x30, [x9, #-48]!\n mov x29, x9\n stp x19, x20, [x9, #-16]\n"
+	"mov x19, #7\n fmov d8, x0\n fmov x0, d8\n add x0, x0, x19\n"
+	"mov x9, x29\n ldp x19, x20, [x9, #-16]\n ldp x29, x30, [x9], #16\n"
+	"ld1 {v8.4s, v9.4s}, [x9]\n add sp, sp, #64\n ret\n");
 #else
+long copied_stack_pointer(long n) { return n + 7; }
 long called_label(long n) { return (n * 3 + 1) * 3 + 1; }
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }
 long load_signed(const long *p) { return *p; }

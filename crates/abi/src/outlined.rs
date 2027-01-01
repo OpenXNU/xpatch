@@ -1,6 +1,7 @@
 use crate::function::DecodedFn;
 use crate::liveness::{CALLEE_SAVED, Convention};
 use crate::plan_error::PlanError;
+use crate::saved_vectors::mark_saved_vectors;
 use arm64::{INSN_BYTES, PhysReg, Reg, RegSet, SpReg};
 use isa::branch::Branch;
 use isa::load_store::LoadStore;
@@ -167,8 +168,9 @@ fn breaks_calling_convention(code: &[Insn], convention: Convention) -> bool {
     let mut changed = RegSet::EMPTY;
     let mut sp = 0_i64;
     let mut has_frame = false;
-    for &insn in code {
-        let Effects { trace, .. } = isa::probe(0, insn);
+    let mut effects: Vec<Effects> = code.iter().map(|&insn| isa::probe(0, insn)).collect();
+    mark_saved_vectors(&mut effects);
+    for (&insn, Effects { trace, .. }) in code.iter().zip(effects) {
         let uses_frame_of_caller = trace.sp.access.is_some_and(|access| sp + access.end > 0)
             || trace
                 .address_copy
