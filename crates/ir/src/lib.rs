@@ -7,6 +7,7 @@ mod flags;
 mod float;
 mod intrinsics;
 pub mod ops;
+mod registers;
 mod slot;
 mod trace;
 mod types;

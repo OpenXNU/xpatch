@@ -106,7 +106,7 @@ impl LiftEnv {
 
     pub fn read_vec_low(&mut self, v: VecReg) -> Val {
         self.trace.reads.insert(v);
-        self.ir.load_half(v, Half::Low, IrType::I64)
+        self.ir.load_half(v, Half::Low)
     }
 
     pub fn write_vec_low(&mut self, v: VecReg, low: impl Into<Val>) {

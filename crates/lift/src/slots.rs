@@ -3,8 +3,7 @@ use crate::func::param_name;
 use crate::{async_functions, pointer_calls, swift_calls};
 use abi::{Convention, FnPlan, STACK_ALIGN};
 use arm64::{PhysReg, SpReg};
-use ir::{Flag, IrBuilder, Val};
-use strum::IntoEnumIterator;
+use ir::{IrBuilder, Val};
 
 pub(crate) fn emit_slots(ir: &mut IrBuilder, plan: &FnPlan, convention: Convention) {
     let is_param = |reg| match &plan.async_abi {
@@ -15,7 +14,7 @@ pub(crate) fn emit_slots(ir: &mut IrBuilder, plan: &FnPlan, convention: Conventi
         if plan.live_in.contains(reg) && is_param(reg) {
             ir.alloca_slot(reg, format_args!("%{}", param_name(reg)));
         } else {
-            ir.alloca_slot(reg, Val::Zero);
+            ir.alloca_empty_slot(reg);
         }
     }
     for reg in plan.links.iter() {
@@ -26,9 +25,6 @@ pub(crate) fn emit_slots(ir: &mut IrBuilder, plan: &FnPlan, convention: Conventi
         };
         let link = ir.ptr_to_int(link);
         ir.store_slot(reg, link);
-    }
-    for flag in Flag::iter() {
-        ir.alloca_slot(flag, false);
     }
     if !plan.direct_calls.is_empty() {
         swift_calls::emit_error_slot(ir);

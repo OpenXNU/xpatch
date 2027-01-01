@@ -1,5 +1,6 @@
 use crate::ops::{BinOp, Cast, Icmp, Overflow};
-use crate::{IrType, Slot, Val};
+use crate::registers::Registers;
+use crate::{Flag, IrType, Val};
 use core::fmt::{self, Write};
 use std::mem;
 
@@ -19,12 +20,14 @@ pub struct IrBuilder {
     pub unwind_to: Option<String>,
     /// The function uses the rounding mode or the exception flags.
     pub strict_fp: bool,
+    pub(crate) registers: Registers,
+    pub(crate) used_flags: Vec<Flag>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Half {
     Low = 0,
-    High = 8,
+    High = 1,
 }
 
 impl IrBuilder {
@@ -54,7 +57,17 @@ impl IrBuilder {
         self.buf.push('\n');
     }
 
+    /// The length of the text so far.
+    pub fn position(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub(crate) fn insert(&mut self, place: usize, text: &str) {
+        self.buf.insert_str(place, text);
+    }
+
     pub fn label(&mut self, name: impl fmt::Display) {
+        self.start_block();
         let _ = writeln!(self.buf, "{name}:");
     }
 
@@ -69,6 +82,7 @@ impl IrBuilder {
     }
 
     pub fn call(&mut self, callee: fmt::Arguments<'_>) -> Val {
+        self.prepare_unwind();
         let v = self.fresh();
         let _ = write!(self.buf, "  {v} = ");
         self.write_call(callee);
@@ -76,8 +90,15 @@ impl IrBuilder {
     }
 
     pub fn call_void(&mut self, callee: fmt::Arguments<'_>) {
+        self.prepare_unwind();
         self.buf.push_str("  ");
         self.write_call(callee);
+    }
+
+    fn prepare_unwind(&mut self) {
+        if self.unwind_to.is_some() {
+            self.store_registers();
+        }
     }
 
     fn write_call(&mut self, callee: fmt::Arguments<'_>) {
@@ -92,66 +113,6 @@ impl IrBuilder {
         } else {
             let _ = writeln!(self.buf, "call {callee}");
         }
-    }
-
-    pub fn alloca_slot(&mut self, slot: impl Into<Slot>, init: impl fmt::Display) {
-        let slot = slot.into();
-        let _ = writeln!(self.buf, "  %{slot} = alloca {}", slot.ty());
-        self.store_slot_expr(slot, init);
-    }
-
-    /// Reads a vector in two halves. LLVM then keeps the halves in separate registers if no
-    /// instruction uses the whole vector, and does not have to clear the upper one again.
-    pub fn load_slot(&mut self, slot: impl Into<Slot>) -> Val {
-        let slot = slot.into();
-        if slot.ty() == IrType::V128 {
-            let low = self.load_half(slot, Half::Low, IrType::I64);
-            let high = self.load_half(slot, Half::High, IrType::I64);
-            let vector = self.insert_lane(IrType::V128, Val::Undef, low, 0);
-            return self.insert_lane(IrType::V128, vector, high, 1);
-        }
-        self.load_whole_slot(slot)
-    }
-
-    pub fn load_whole_slot(&mut self, slot: impl Into<Slot>) -> Val {
-        let slot = slot.into();
-        self.emit_val(format_args!("load {}, ptr %{slot}", slot.ty()))
-    }
-
-    pub fn store_slot(&mut self, slot: impl Into<Slot>, val: impl Into<Val>) {
-        self.store_slot_expr(slot, val.into());
-    }
-
-    pub fn store_whole_slot(&mut self, slot: impl Into<Slot>, val: Val) {
-        let slot = slot.into();
-        self.emit_void(format_args!("store {} {val}, ptr %{slot}", slot.ty()));
-    }
-
-    pub fn load_half(&mut self, slot: impl Into<Slot>, half: Half, ty: IrType) -> Val {
-        let ptr = self.half_address(slot.into(), half);
-        self.load(ty, ptr)
-    }
-
-    pub fn store_half(&mut self, slot: impl Into<Slot>, half: Half, val: impl Into<Val>) {
-        let ptr = self.half_address(slot.into(), half);
-        self.store(IrType::I64, val.into(), ptr);
-    }
-
-    fn half_address(&mut self, slot: Slot, half: Half) -> Val {
-        self.ptr_offset(format_args!("%{slot}"), half as u32)
-    }
-
-    pub fn store_slot_expr(&mut self, slot: impl Into<Slot>, expr: impl fmt::Display) {
-        let slot = slot.into();
-        if slot.ty() == IrType::V128 {
-            for (lane, half) in [Half::Low, Half::High].into_iter().enumerate() {
-                let val =
-                    self.emit_val(format_args!("extractelement {} {expr}, i32 {lane}", slot.ty()));
-                self.store_half(slot, half, val);
-            }
-            return;
-        }
-        self.emit_void(format_args!("store {} {expr}, ptr %{slot}", slot.ty()));
     }
 
     pub fn load(&mut self, ty: IrType, ptr: impl fmt::Display) -> Val {
@@ -230,13 +191,34 @@ impl IrBuilder {
     pub fn trap(&mut self) {
         self.emit_void(format_args!("call void @llvm.trap()"));
         self.emit_void(format_args!("unreachable"));
+        self.forget_registers();
+    }
+
+    pub fn ret(&mut self, value: fmt::Arguments<'_>) {
+        self.emit_void(format_args!("ret {value}"));
+        self.forget_registers();
     }
 
     pub fn br(&mut self, target: impl fmt::Display) {
+        self.store_registers();
         self.emit_void(format_args!("br label %{target}"));
     }
 
     pub fn br_cond(&mut self, cond: Val, yes: Label, no: Label) {
+        self.store_registers();
         self.emit_void(format_args!("br i1 {cond}, label %{yes}, label %{no}"));
+    }
+
+    pub fn switch<T: fmt::Display>(
+        &mut self,
+        ty: IrType,
+        value: Val,
+        otherwise: impl fmt::Display,
+        cases: impl IntoIterator<Item = (T, Label)>,
+    ) {
+        self.store_registers();
+        let cases = cases.into_iter().map(|(case, to)| format!("{ty} {case}, label %{to}"));
+        let cases = cases.collect::<Vec<_>>().join(" ");
+        self.emit_void(format_args!("switch {ty} {value}, label %{otherwise} [ {cases} ]"));
     }
 }

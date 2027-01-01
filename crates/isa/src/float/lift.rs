@@ -27,7 +27,7 @@ pub fn lift(insn: FloatOp, env: &mut LiftEnv) -> Result<(), LiftError> {
         }
         FloatOp::FmovHighFpToGp { rd, vn } => {
             env.trace.reads.insert(vn);
-            let val = env.ir.load_half(vn, Half::High, IrType::I64);
+            let val = env.ir.load_half(vn, Half::High);
             env.write_gp(rd, Width::X64, val);
         }
         FloatOp::FmovReg { prec, vd, vn } => {

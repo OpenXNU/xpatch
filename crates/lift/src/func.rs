@@ -1,5 +1,6 @@
 use crate::addresses::{Addresses, external_symbol};
 use crate::exceptions::{emit_landing_pads, unwind_label};
+use crate::labels::find_labels;
 use crate::pointer_calls::Callee;
 use crate::ret_shape::{RetShape, direct_symbol, reg_type};
 use crate::slots::emit_slots;
@@ -54,19 +55,27 @@ pub fn emit_direct_fn(
     let strict = if ir.strict_fp { " strictfp" } else { "" };
     ir.raw_line(&format!("define internal {definition} #0{noinline}{strict}{personality} {{"));
     ir.label("entry");
+    let entry = ir.position();
     if let Some(abi) = &plan.async_abi {
         async_functions::emit_params(ir, plan, &abi.args, CALLER_ARGS);
     }
     emit_slots(ir, plan, ctx.convention);
-    ir.br(Label(f.start));
-
     let block_addrs: BTreeSet<u64> = f.insns.iter().map(|&(a, _)| a).collect();
+    let labels = find_labels(f, exceptions);
+    let mut is_open = true;
     let mut env = LiftEnv::new(core::mem::take(ir));
     env.private_frame = plan.private_frame;
     env.real_stack = plan.dynamic_stack;
     let mut res = FnResolver { ctx, f, block_addrs: &block_addrs, shape: &shape, plan };
-    for &(addr, insn) in &f.insns {
-        env.ir.label(Label(addr));
+    for (i, &(addr, insn)) in f.insns.iter().enumerate() {
+        if labels.contains(&addr) {
+            if is_open {
+                env.ir.br(Label(addr));
+            }
+            env.ir.label(Label(addr));
+        } else if !is_open {
+            continue;
+        }
         env.addr = addr;
         env.base_is_frame = plan.base_accesses.contains(&addr);
         env.index_in_frame = plan.indexed_accesses.contains(&addr);
@@ -103,14 +112,17 @@ pub fn emit_direct_fn(
             }
         }
         let next = addr + INSN_BYTES;
+        is_open = false;
         if env.terminated {
             continue;
         } else if let Some(chain) = f.select_chains.get(&addr) {
             select_chain::emit(&mut env, chain, Label(next));
-        } else if block_addrs.contains(&next) {
-            env.ir.br(Label(next));
-        } else {
+        } else if !block_addrs.contains(&next) {
             env.ir.trap();
+        } else if f.insns.get(i + 1).is_some_and(|&(addr, _)| addr == next) {
+            is_open = true;
+        } else {
+            env.ir.br(Label(next));
         }
     }
     *ir = env.ir;
@@ -119,6 +131,7 @@ pub fn emit_direct_fn(
     if let Some(table) = exceptions {
         emit_landing_pads(ir, f, table);
     }
+    ir.declare_flags(entry);
     ir.raw_line("}\n");
     Ok(())
 }
@@ -328,15 +341,10 @@ impl FnResolver<'_> {
         let base = self.ctx.addresses.data(self.f.start)?;
         let base = env.ir.emit_val(format_args!("ptrtoint ptr {base} to i64"));
         let offset = env.ir.binop(BinOp::Sub, IrType::I64, target, base);
-        let cases: Vec<String> = targets
-            .iter()
-            .map(|&to| {
-                let offset = to.wrapping_sub(self.f.start).cast_signed();
-                format!("i64 {offset}, label %{}", Label(to))
-            })
-            .collect();
+        let cases =
+            targets.iter().map(|&to| (to.wrapping_sub(self.f.start).cast_signed(), Label(to)));
         let bad = format!("bad_{:x}", env.addr);
-        env.ir.emit_void(format_args!("switch i64 {offset}, label %{bad} [ {} ]", cases.join(" ")));
+        env.ir.switch(IrType::I64, offset, &bad, cases);
         env.ir.label(bad);
         env.ir.trap();
         Ok(())

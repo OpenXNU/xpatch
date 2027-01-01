@@ -1,5 +1,6 @@
 use arm64::{PhysReg, RegSet};
 use ir::{IrBuilder, IrType, Slot, Val};
+use std::collections::BTreeSet;
 
 /// Returns up to four integers and four vectors in registers.
 pub const CONVENTION: &str = "swiftcc";
@@ -18,10 +19,17 @@ impl RetShape {
             [] => "void".to_string(),
             [reg] => reg_type(*reg).to_string(),
             regs => {
-                let fields: Vec<String> = regs.iter().map(|&r| reg_type(r).to_string()).collect();
-                format!("{{ {} }}", fields.join(", "))
+                let vectors = regs.iter().filter(|reg| matches!(reg, PhysReg::Vec(_))).count();
+                format!("%results_{}_{vectors}", regs.len() - vectors)
             }
         }
+    }
+
+    /// The definition of the type, if it has a name.
+    pub fn type_definition(&self) -> Option<String> {
+        let fields: Vec<String> = self.regs.iter().map(|&r| reg_type(r).to_string()).collect();
+        let is_named = fields.len() > 1;
+        is_named.then(|| format!("{} = type {{ {} }}", self.llvm_type(), fields.join(", ")))
     }
 
     /// The start of the definition of a function.
@@ -32,10 +40,10 @@ impl RetShape {
     pub fn emit_ret(&self, ir: &mut IrBuilder) {
         let ty = self.llvm_type();
         match self.regs.as_slice() {
-            [] => ir.emit_void(format_args!("ret void")),
+            [] => ir.ret(format_args!("void")),
             [reg] => {
                 let val = ir.load_slot(*reg);
-                ir.emit_void(format_args!("ret {ty} {val}"));
+                ir.ret(format_args!("{ty} {val}"));
             }
             regs => {
                 let mut all = Val::Undef;
@@ -44,7 +52,7 @@ impl RetShape {
                     let field = reg_type(reg);
                     all = ir.emit_val(format_args!("insertvalue {ty} {all}, {field} {val}, {i}"));
                 }
-                ir.emit_void(format_args!("ret {ty} {all}"));
+                ir.ret(format_args!("{ty} {all}"));
             }
         }
     }
@@ -78,6 +86,17 @@ impl RetShape {
             }
         }
     }
+}
+
+/// LLVM has to know the types before anything uses them.
+pub fn emit_result_types(
+    ir: &mut IrBuilder,
+    shapes: impl Iterator<Item = RetShape>,
+    of_pointers: RetShape,
+) {
+    let types: BTreeSet<String> =
+        shapes.chain([of_pointers]).filter_map(|shape| shape.type_definition()).collect();
+    types.iter().for_each(|definition| ir.raw_line(definition));
 }
 
 pub fn reg_type(reg: PhysReg) -> IrType {

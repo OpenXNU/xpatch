@@ -25,7 +25,7 @@ pub fn emit_error_place(ir: &mut IrBuilder, convention: Convention) {
     }
 }
 
-fn results(convention: Convention) -> RetShape {
+pub fn results(convention: Convention) -> RetShape {
     RetShape::new(convention.results - RegSet::from(ERROR))
 }
 

@@ -3,10 +3,9 @@ use crate::data::emit_data;
 use crate::fp_environment::strict_functions;
 use crate::func::{self, ModuleCtx};
 use crate::plan::{ModulePlan, plan_module};
-use crate::ret_shape::direct_symbol;
-use crate::typed_sends;
+use crate::ret_shape::{RetShape, direct_symbol, emit_result_types};
 use crate::undeclared::{Undeclared, find_undeclared};
-use crate::{cpu, pointer_calls, set_jump, shared};
+use crate::{cpu, pointer_calls, set_jump, shared, swift_calls, typed_sends};
 use abi::{Convention, DecodedFn, EntryAbi, NativeCallRegs, Outside, SwiftFunctions};
 use arm64::RegSet;
 use ir::{INTRINSIC_DECLS, IrBuilder, LiftError};
@@ -94,6 +93,11 @@ pub fn emit_module(
     trapped.extend(lost.map(|addr| format!("{addr:#x}: pointer into the middle of a function")));
 
     let mut ir = emit_header(cpu_attributes);
+    let results = program.funcs.values().map(|plan| plan.live_out);
+    let results = results.chain(abis.funcs.values().map(|abi| abi.layout.ret_regs));
+    let results = results.chain(native_layouts.values().map(|(_, layout)| layout.ret_regs));
+    let results = results.chain(swift_calls::results(&swift.results, convention));
+    emit_result_types(&mut ir, results.map(RetShape::new), pointer_calls::results(convention));
     emit_data(&mut ir, image, &addresses, &function_pointers, &called)?;
     let native_bridges = emit_bridge_decls(&mut ir, &native_layouts);
     let typed_sends = typed_sends::emit(&mut ir, image, &addresses, abis)?;

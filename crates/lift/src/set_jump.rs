@@ -52,6 +52,9 @@ pub(crate) fn emit_call(ir: &mut IrBuilder, name: &str, layout: &Arm64Layout) {
     let mask = if layout.arg_regs.contains(mask) { ir.load_slot(mask) } else { Val::Zero };
     let function = external_symbol(name);
     let mask = ir.cast(Cast::Trunc, IrType::I64, mask, IrType::I32);
+    // The registers in memory are the ones that `longjmp` returns to.
+    ir.store_registers();
+    ir.forget_registers();
     let result =
         ir.emit_val(format_args!("call i32 {function}(ptr {buffer}, i32 {mask}) returns_twice"));
     let result = ir.cast(Cast::Zext, IrType::I32, result, IrType::I64);
