@@ -1,7 +1,7 @@
 use crate::assembly::join_functions;
 use anyhow::{Context, Result, ensure};
-use macho::{Cache, Image};
-use std::collections::BTreeMap;
+use macho::{Cache, Image, Method};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -57,6 +57,14 @@ impl Libraries {
             hashes.insert(start, macho::fingerprint_words(&words));
         }
         Ok((image, hashes))
+    }
+
+    /// The types of methods in macOS, if its libraries are translated.
+    pub fn method_types(&self, selectors: &BTreeSet<&String>) -> Result<Vec<Method>> {
+        match self.cache.as_ref().filter(|_| self.has_translated_macos()) {
+            Some(cache) => Ok(cache.method_types(selectors)?),
+            None => Ok(Vec::new()),
+        }
     }
 
     pub fn has_translated_macos(&self) -> bool {

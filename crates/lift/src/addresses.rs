@@ -2,7 +2,7 @@ use crate::func::segment_symbol;
 use crate::ret_shape::direct_symbol;
 use abi::{DecodedFn, ProgramPlan};
 use ir::LiftError;
-use macho::{Image, ThreadVar};
+use macho::{Fixup, Image, ThreadVar};
 use patch::{ENTRY_BYTES, ENTRY_TABLE};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +15,8 @@ pub struct Addresses<'a> {
     async_functions: BTreeSet<u64>,
     /// Places inside of functions that a jump table leads to.
     labels: BTreeSet<u64>,
+    /// Places inside of functions that only data points to. Nobody knows the jumps to them.
+    pub lost: BTreeSet<u64>,
 }
 
 impl<'a> Addresses<'a> {
@@ -30,7 +32,16 @@ impl<'a> Addresses<'a> {
         let (async_functions, functions): (BTreeSet<_>, BTreeSet<_>) =
             pointed.iter().copied().partition(is_async);
         let functions = functions.into_iter().collect();
-        Self { image, functions, async_functions, labels: tables.collect() }
+        let labels = tables.collect();
+        let mut out = Self { image, functions, async_functions, labels, lost: BTreeSet::new() };
+        let targets = image.fixups.iter().filter_map(|fixup| match *fixup {
+            Fixup::Rebase { target, .. } => Some(target),
+            Fixup::Bind { .. } => None,
+        });
+        out.lost = targets
+            .filter(|&target| image.in_text(target) && out.function(target).is_err())
+            .collect();
+        out
     }
 
     pub fn data(&self, addr: u64) -> Result<String, LiftError> {
@@ -56,6 +67,9 @@ impl<'a> Addresses<'a> {
         }
         if self.entry_index(addr).is_none() && self.labels.contains(&addr) {
             return self.data(addr);
+        }
+        if self.lost.contains(&addr) {
+            return Ok("null".to_string());
         }
         let index = self
             .entry_index(addr)

@@ -34,6 +34,7 @@ pub fn find_messages(
         return Ok(Messages { header, ..Messages::default() });
     }
     let mut others = patch::system_methods();
+    others.extend(libraries.method_types(&used)?);
     let mut optional = BTreeSet::new();
     for library in read_libraries(image, libraries, path, types_from)? {
         for method in &library.objc.methods {

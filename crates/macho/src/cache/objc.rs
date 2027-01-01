@@ -213,7 +213,7 @@ impl Restorer<'_> {
         let entry_bytes = u64::from(flags & method_list::ENTRY_BYTES_MASK);
         for i in 0..u64::from(self.cache.word(list + method_list::COUNT)?) {
             let name = list + method_list::HEADER_BYTES + i * entry_bytes;
-            let types = name + 4;
+            let types = name + method_list::TYPES;
             let shared = |addr| -> Result<u64, MachoError> {
                 let offset = self.cache.word(addr)?.cast_signed();
                 Ok(base.wrapping_add_signed(offset.into()))

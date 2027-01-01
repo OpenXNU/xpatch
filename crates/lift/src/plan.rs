@@ -60,16 +60,30 @@ fn plan_or_trap(
 ) -> (ProgramPlan, Vec<String>) {
     let mut trapped = Vec::new();
     loop {
-        match abi::plan_program(decoded, outside, pointed) {
+        let planned = abi::plan_program(decoded, outside, pointed).and_then(check_registers);
+        let errors = match planned {
             Ok(program) => return (program, trapped),
-            Err(errors) => {
-                for (start, error) in errors {
-                    decoded.insert(start, DecodedFn::trap(start));
-                    trapped.push(format!("function {start:#x}, {error}"));
-                }
-            }
+            Err(errors) => errors,
+        };
+        for (start, error) in errors {
+            decoded.insert(start, DecodedFn::trap(start));
+            trapped.push(format!("function {start:#x}, {error}"));
         }
     }
+}
+
+fn check_registers(program: ProgramPlan) -> Result<ProgramPlan, BTreeMap<u64, abi::PlanError>> {
+    let wrong = program.funcs.iter().filter(|(_, plan)| !plan.unexpected_regs.is_empty());
+    let errors: BTreeMap<_, _> = wrong
+        .map(|(&start, plan)| {
+            let reason = format!(
+                "function passes values in registers that C functions do not use for that: {}",
+                plan.unexpected_regs
+            );
+            (start, abi::PlanError::new(start, reason))
+        })
+        .collect();
+    if errors.is_empty() { Ok(program) } else { Err(errors) }
 }
 
 fn find_pointers(

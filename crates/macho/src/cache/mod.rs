@@ -6,6 +6,7 @@ mod borrow;
 mod code;
 mod exports;
 mod file;
+mod method_types;
 mod objc;
 mod resolvers;
 mod thread_vars;

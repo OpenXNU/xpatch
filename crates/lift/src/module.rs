@@ -82,10 +82,12 @@ pub fn emit_module(
         convention,
         swift: &swift,
     };
-    let ModulePlan { mut program, function_pointers, pointed, unknown_selectors, trapped } =
+    let ModulePlan { mut program, function_pointers, pointed, unknown_selectors, mut trapped } =
         plan_module(image, decoded, &outside, &callable.untyped.values().copied().collect())?;
     set_jump::keep_frames(&mut program, decoded, &native_layouts);
     let addresses = Addresses::new(image, &pointed, &program, decoded);
+    let lost = addresses.lost.iter();
+    trapped.extend(lost.map(|addr| format!("{addr:#x}: pointer into the middle of a function")));
 
     let mut ir = emit_header(cpu_attributes);
     emit_data(&mut ir, image, &addresses, &function_pointers, &called)?;
@@ -274,15 +276,6 @@ fn emit_functions(
             continue;
         }
         let fplan = &ctx.plan.funcs[&start];
-        if !fplan.unexpected_regs.is_empty() {
-            return Err(LiftError::new(
-                start,
-                format!(
-                    "function passes values in registers that C functions do not use for that: {}",
-                    fplan.unexpected_regs
-                ),
-            ));
-        }
         func::emit_direct_fn(ir, f, fplan, ctx)?;
         store(&ir.take()).map_err(|error| LiftError::new(start, error.to_string()))?;
     }

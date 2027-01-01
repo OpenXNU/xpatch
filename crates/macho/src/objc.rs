@@ -38,6 +38,8 @@ pub(crate) mod method_list {
 
     pub const COUNT: u64 = 4;
     pub const HEADER_BYTES: u64 = 8;
+    /// Where an entry with offsets has the one of its types.
+    pub const TYPES: u64 = 4;
     /// The list has 32-bit offsets instead of pointers.
     pub const RELATIVE: u32 = 1 << 31;
     pub const ENTRY_BYTES_MASK: u32 = 0xfffc;
