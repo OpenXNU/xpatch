@@ -4,6 +4,7 @@ use crate::Image;
 use crate::fixups::Fixup;
 use crate::linkage::LinkedLibrary;
 use crate::parse::MachoError;
+use crate::swift::MANGLED_PREFIX;
 use crate::symbols::Reexport;
 use object::macho::BIND_SPECIAL_DYLIB_SELF;
 use std::collections::BTreeSet;
@@ -25,11 +26,19 @@ impl Image {
                 Some(library) => cache.owner(std::slice::from_ref(library), symbol)?,
                 None => cache.owner(&self.linkage.libraries, symbol)?,
             };
-            if owner.is_some_and(|owner| !is_native(&owner)) {
+            if owner.is_some_and(|(owner, _)| !is_native(&owner)) {
                 translated.insert(symbol.clone());
             }
         }
         self.foreign_imports.extend(translated);
+        for reexport in self.reexports.iter_mut().filter(|reexport| reexport.is_renamed()) {
+            let Some(library) = self.linkage.library(reexport.library) else {
+                continue;
+            };
+            let owner = cache.owner(std::slice::from_ref(library), &reexport.original)?;
+            reexport.is_shared = !reexport.original.starts_with(MANGLED_PREFIX)
+                && owner.is_some_and(|(owner, addr)| !is_native(&owner) && cache.is_code(addr));
+        }
         Ok(())
     }
 
@@ -37,18 +46,23 @@ impl Image {
     pub fn add_names(&mut self, new_name: impl Fn(&str) -> Option<String>) {
         let names = self.exports.keys().filter_map(|original| {
             let (name, original) = (new_name(original)?, original.clone());
-            Some(Reexport { name, library: BIND_SPECIAL_DYLIB_SELF, original })
+            Some(Reexport { name, library: BIND_SPECIAL_DYLIB_SELF, original, is_shared: false })
         });
         self.reexports.extend(names);
     }
 }
 
 impl Cache {
-    fn owner(&self, libraries: &[LinkedLibrary], name: &str) -> Result<Option<String>, MachoError> {
+    /// The name of the library that the function or variable is in, and its address.
+    fn owner(
+        &self,
+        libraries: &[LinkedLibrary],
+        name: &str,
+    ) -> Result<Option<(String, u64)>, MachoError> {
         for library in libraries {
             let found = self.find_definition(&library.name, name, &mut BTreeSet::new())?;
-            if let Some((owner, _)) = found {
-                return Ok(Some(owner));
+            if found.is_some() {
+                return Ok(found);
             }
         }
         Ok(None)

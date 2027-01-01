@@ -5,8 +5,8 @@ use crate::toolchain::ALIGN_FUNCTIONS;
 use anyhow::{Context, Result};
 use macho::{FileKind, Fixup, Image, LinkKind, LinkedLibrary, Section, ThreadVar};
 use object::macho::{S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, SEG_TEXT};
-use patch::Compiler;
 use patch::compiler::{MACOS_VERSION, X86_64_TARGET, find_tool, run};
+use patch::{Compiler, shared_symbol};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,8 @@ pub fn link_command(
     let exports = compiler.tmp.join("exports");
     let types = image.shared_types.values().map(|ty| &ty.symbol);
     let reexports = image.reexports.iter().filter(|reexport| reexport.is_renamed());
+    let shared = reexports.clone().filter(|reexport| reexport.is_shared);
+    let shared: Vec<String> = shared.map(|reexport| shared_symbol(&reexport.name)).collect();
     let reexports = reexports.map(|reexport| &reexport.name);
     let names = image
         .exports
@@ -105,7 +107,8 @@ pub fn link_command(
         .chain(image.absolute_exports.keys())
         .chain(shared_exports)
         .chain(types)
-        .chain(reexports);
+        .chain(reexports)
+        .chain(&shared);
     let symbols: String = names.map(|name| format!("_{name}\n")).collect();
     fs::write(&exports, symbols).context("write export list")?;
 

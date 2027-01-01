@@ -58,6 +58,8 @@ pub struct Reexport {
     pub name: String,
     pub library: BindDylib,
     pub original: String,
+    /// It is a function of a translated library, so other translated files can call it directly.
+    pub is_shared: bool,
 }
 
 impl Reexport {
@@ -79,7 +81,7 @@ pub(crate) fn reexports(
             let original = if original.is_empty() { name.clone() } else { original };
             let library = i32::try_from(dylib_ordinal)
                 .map_err(|_| MachoError::invalid("unknown library number"))?;
-            out.push(Reexport { name, library: BindDylib(library), original });
+            out.push(Reexport { name, library: BindDylib(library), original, is_shared: false });
         }
     }
     Ok(out)

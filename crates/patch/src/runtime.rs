@@ -1,4 +1,4 @@
-use crate::cpu::{ENTRY_BYTES, ENTRY_MARK, ENTRY_TABLE, TEXT_SYMBOL, X86_64_LAYOUT};
+use crate::cpu::{ENTRY_BYTES, ENTRY_MARK, ENTRY_TABLE, TEXT_SYMBOL, X86_64_LAYOUT, shared_symbol};
 use crate::glue::GlueRequest;
 use core::fmt::Write as _;
 use macho::{LazyLibrary, Reexport};
@@ -123,7 +123,11 @@ pub fn emit_entries_c(entries: &[Entry], renamed: &[&Reexport]) -> String {
             "\t\"movl ${i}, %r11d\\njmp.d32 \" SYMBOL(\"{target}\") \"\\n.ascii \\\"{ENTRY_MARK}\\\"\\n\""
         );
     }
-    for Reexport { name, original, .. } in renamed {
+    let shared = renamed.iter().filter(|reexport| reexport.is_shared);
+    let shared =
+        shared.map(|reexport| (shared_symbol(&reexport.name), shared_symbol(&reexport.original)));
+    let renamed = renamed.iter().map(|reexport| (reexport.name.clone(), reexport.original.clone()));
+    for (name, original) in renamed.chain(shared) {
         let _ = writeln!(
             out,
             "\t\".globl \" SYMBOL(\"{name}\") \"\\n\" SYMBOL(\"{name}\") \":\\n\"\n\
