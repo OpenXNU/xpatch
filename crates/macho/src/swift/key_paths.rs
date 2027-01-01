@@ -24,6 +24,8 @@ const ID_IS_ABSOLUTE: u32 = 3;
 
 const COMPONENTS_OFFSET: u64 = 6 * WORD;
 const BUFFER_BYTES: u32 = 0xff_ffff;
+/// Always zero in the word with the number of bytes.
+const BUFFER_RESERVED: u32 = 0x1f00_0000;
 
 impl Metadata<'_> {
     /// Nothing but code refers to key paths. They start with a variable for the finished key
@@ -44,7 +46,8 @@ impl Metadata<'_> {
             };
             let is_key_path = starts_key_path
                 && self.refs.peek(start + 2 * WORD)?.is_some_and(is_name)
-                && self.refs.peek(start + 3 * WORD)?.is_some_and(is_name);
+                && self.refs.peek(start + 3 * WORD)?.is_some_and(is_name)
+                && self.refs.word(start + COMPONENTS_OFFSET - WORD)? & BUFFER_RESERVED == 0;
             if is_key_path {
                 self.read_key_path(start)?;
             }
