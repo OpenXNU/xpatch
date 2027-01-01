@@ -15,6 +15,7 @@ mod native_users;
 mod objc_sections;
 mod patches;
 mod split;
+mod stored;
 mod toolchain;
 mod unsupported;
 

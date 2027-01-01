@@ -1,7 +1,11 @@
 //! Splits a module into parts that can be compiled at the same time. The first one contains all
 //! data, because the distance between two symbols has to be known when their object is written.
+use crate::stored::{self, Stored};
+use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::mem;
+use std::ops::Range;
 
 /// Internal functions with this prefix are small, so each part gets its own copy.
 const HELPER_PREFIX: &str = "__xpatch_";
@@ -16,35 +20,71 @@ struct Module<'a> {
     declarations: BTreeMap<&'a str, &'a str>,
 }
 
-/// Gives the parts to `write` one after the other, because together they are as large as the
-/// module. Returns their number.
-pub fn split<E>(
+struct Function<'a> {
+    name: &'a str,
+    signature: &'a str,
+    body: Body<'a>,
+}
+
+enum Body<'a> {
+    Text(&'a str),
+    Stored(&'a Range<u64>),
+}
+
+impl Function<'_> {
+    fn size(&self) -> u64 {
+        match &self.body {
+            Body::Text(text) => text.len() as u64,
+            Body::Stored(place) => place.end - place.start,
+        }
+    }
+}
+
+/// Splits the module in `ir` and the functions in `file`. Gives the parts to `write` one after the
+/// other, because together they are as large as the module. Returns their number.
+pub fn split(
     ir: &str,
-    parts: usize,
-    mut write: impl FnMut(usize, String) -> Result<(), E>,
-) -> Result<usize, E> {
+    (stored, file): (&[Stored], &File),
+    parts: u64,
+    mut write: impl FnMut(usize, String) -> Result<()>,
+) -> Result<usize> {
     let module = Module::parse(ir);
-    let (copied, own): (Vec<_>, Vec<_>) =
+    let (copied, mut own): (Vec<_>, Vec<_>) =
         module.functions.iter().copied().partition(|(name, text)| is_helper(name, text));
-    let near_data = module.functions_near_data();
-    let (first, rest): (Vec<_>, Vec<_>) =
-        own.iter().copied().partition(|(name, _)| near_data.contains(name));
+    let in_module = own.drain(..).map(|(name, text)| Function {
+        name,
+        signature: text.lines().next().unwrap_or_default(),
+        body: Body::Text(text),
+    });
+    let in_file = stored.iter().filter_map(|Stored { signature, place }| {
+        let name = references(signature).next()?;
+        Some(Function { name, signature, body: Body::Stored(place) })
+    });
+    let functions: Vec<_> = in_file.chain(in_module).collect();
 
     let symbols = Symbols {
         declarations: &module.declarations,
         globals: module.globals.iter().copied().collect(),
-        functions: own.iter().copied().collect(),
+        functions: functions.iter().map(|f| (f.name, f.signature)).collect(),
         helpers: copied.into_iter().collect(),
     };
-    let bytes: usize = rest.iter().map(|(_, text)| text.len()).sum();
-    let bytes_per_part = bytes / parts + 1;
+    let text = |function: &Function<'_>| match &function.body {
+        Body::Text(text) => Ok((*text).to_string()),
+        Body::Stored(place) => stored::read(file, place).context("read a translated function"),
+    };
+    let near_data = module.functions_near_data();
+    let (first, rest): (Vec<_>, Vec<_>) =
+        functions.iter().partition(|function| near_data.contains(function.name));
+    let first: Vec<_> = first.into_iter().map(|f| Ok((f.name, text(f)?))).collect::<Result<_>>()?;
     write(0, symbols.part(&module.header, &module.globals, &first))?;
-    let mut count = 1;
+
+    let bytes: u64 = rest.iter().map(|function| function.size()).sum();
+    let bytes_per_part = bytes / parts + 1;
+    let (mut count, mut size) = (1, 0);
     let mut part = Vec::new();
-    let mut size = 0;
     for function in rest {
-        size += function.1.len();
-        part.push(function);
+        size += function.size();
+        part.push((function.name, text(function)?));
         if size >= bytes_per_part {
             write(count, symbols.part(&module.header, &[], &mem::take(&mut part)))?;
             count += 1;
@@ -121,6 +161,7 @@ fn references(text: &str) -> impl Iterator<Item = &str> {
 struct Symbols<'a> {
     declarations: &'a BTreeMap<&'a str, &'a str>,
     globals: BTreeMap<&'a str, &'a str>,
+    /// Their first lines.
     functions: BTreeMap<&'a str, &'a str>,
     helpers: BTreeMap<&'a str, &'a str>,
 }
@@ -131,13 +172,14 @@ impl Symbols<'_> {
         &self,
         header: &[&str],
         globals: &[(&str, &str)],
-        functions: &[(&str, &str)],
+        functions: &[(&str, String)],
     ) -> String {
         let mut out = header.join("\n");
         out.push('\n');
-        let own = globals.iter().chain(functions);
-        let mut done: BTreeSet<&str> = own.clone().map(|&(name, _)| name).collect();
-        let mut texts: Vec<&str> = own.map(|&(_, text)| text).collect();
+        let functions = functions.iter().map(|(name, text)| (*name, text.as_str()));
+        let own = globals.iter().copied().chain(functions);
+        let mut done: BTreeSet<&str> = own.clone().map(|(name, _)| name).collect();
+        let mut texts: Vec<&str> = own.map(|(_, text)| text).collect();
         for text in &texts {
             out.push_str(&share(text));
             out.push('\n');
@@ -174,8 +216,8 @@ fn share(text: &str) -> String {
     }
 }
 
-fn declare_function(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default().trim_end_matches('{');
+fn declare_function(signature: &str) -> String {
+    let line = signature.trim_end_matches('{');
     let line = line.split(" personality ").next().unwrap_or_default();
     line.replacen("define internal ", "declare dso_local hidden ", 1).replacen(
         "define ",
@@ -198,6 +240,7 @@ fn declare_global(name: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::split;
+    use crate::stored::StoredFunctions;
 
     const MODULE: &str = r#"target triple = "x86_64-apple-macos13"
 define internal i64 @__xpatch_helper(i64 %x) {
@@ -206,30 +249,27 @@ define internal i64 @__xpatch_helper(i64 %x) {
 }
 @state = internal thread_local global i64 0
 @data = internal global <{ i32 }> <{ i32 trunc (i64 sub (i64 ptrtoint (ptr @d_2 to i64), i64 ptrtoint (ptr @data to i64)) to i32) }>
-define internal i64 @d_1(i64 %x) #0 {
-  %y = call i64 @__xpatch_helper(i64 %x)
-  %z = call i64 @d_2(i64 %y)
-  ret i64 %z
-}
-define internal i64 @d_2(i64 %x) #0 {
-  %y = call i64 @d_3(i64 %x)
-  ret i64 %y
-}
-define internal i64 @d_3(i64 %x) #0 personality ptr @person {
-  ret i64 %x
-}
 declare i32 @person(...)
 attributes #0 = { uwtable }
 "#;
+    const FUNCTIONS: [&str; 3] = [
+        "define internal i64 @d_1(i64 %x) #0 {\n  %y = call i64 @__xpatch_helper(i64 %x)\n  %z = call i64 @d_2(i64 %y)\n  ret i64 %z\n}\n",
+        "define internal i64 @d_2(i64 %x) #0 {\n  %y = call i64 @d_3(i64 %x)\n  ret i64 %y\n}\n",
+        "define internal i64 @d_3(i64 %x) #0 personality ptr @person {\n  ret i64 %x\n}\n",
+    ];
 
     #[test]
     fn functions_near_data_stay_with_it() {
         let mut parts = Vec::new();
-        let count = split(MODULE, 2, |_, part| {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut stored = StoredFunctions::create(&tmp.path().join("functions.ll")).unwrap();
+        FUNCTIONS.iter().for_each(|text| stored.add(text).unwrap());
+        let (functions, file) = stored.finish().unwrap();
+        let write = |_, part| {
             parts.push(part);
-            Ok::<(), ()>(())
-        });
-        assert_eq!(count, Ok(3));
+            Ok(())
+        };
+        assert_eq!(split(MODULE, (&functions, &file), 2, write).unwrap(), 3);
         assert_eq!(parts.len(), 3);
         assert!(parts[0].contains("@data = hidden global"));
         assert!(parts[0].contains("define hidden i64 @d_2("));

@@ -4,6 +4,7 @@ use crate::linker::Output;
 use crate::match_patch::{self, Prepared};
 use crate::method_types::TypeSources;
 use crate::split::split;
+use crate::stored::StoredFunctions;
 use crate::toolchain::{self, Lto};
 use crate::{jobs, linker};
 use anyhow::{Context, Result};
@@ -12,8 +13,8 @@ use macho::Image;
 use patch::{Compiler, GlueRequest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
-use std::fs;
-use std::io::{self, BufWriter, ErrorKind, Write as _};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, ErrorKind, Seek as _, Write as _};
 use std::mem;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -49,6 +50,7 @@ pub fn select_cpu(name: Option<String>) -> Option<String> {
 struct Translated {
     prep: Prepared,
     lifted: LiftOutput,
+    functions: StoredFunctions,
     glue: String,
     entries: String,
 }
@@ -62,6 +64,7 @@ fn translate(
     trap_unsupported: bool,
     change_image: impl FnOnce(&mut Image) -> Result<()>,
 ) -> Result<Translated> {
+    let mut functions = StoredFunctions::create(&compiler.tmp.join("functions.ll"))?;
     let mut prep =
         match_patch::prepare(compiler, libraries, library, types, trap_unsupported, change_image)?;
     let callable = lift::Callable {
@@ -79,6 +82,7 @@ fn translate(
         &prep.patches,
         &prep.abis,
         cpu_attributes,
+        &mut |text| functions.add(text),
     )?;
     for ty in &prep.abis.unknown_types {
         eprintln!(
@@ -104,7 +108,7 @@ fn translate(
         let renamed = prep.image.reexports.iter().filter(|reexport| reexport.is_renamed());
         patch::emit_entries_c(&lifted.entries, &renamed.collect::<Vec<_>>())
     };
-    Ok(Translated { prep, lifted, glue, entries })
+    Ok(Translated { prep, lifted, functions, glue, entries })
 }
 
 pub fn cmd_list(libraries: &Libraries, library: Option<&Path>) -> Result<()> {
@@ -142,10 +146,22 @@ pub fn cmd_ir(
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, None)?;
     let translated = translate(&compiler, libraries, library, types, &cpu, false, |_| Ok(()))?;
-    write(out, &translated.lifted.ir)?;
+    let (_, functions) = translated.functions.finish()?;
+    write_module(out, &translated.lifted.ir, &functions)?;
     if let Some(path) = glue_out {
         write(path, &(include_generated(&translated.glue, tmp.path())? + &translated.entries))?;
     }
+    Ok(())
+}
+
+fn write_module(path: &Path, ir: &str, mut functions: &File) -> Result<()> {
+    let mut write = || {
+        let mut out = File::create(path)?;
+        out.write_all(ir.as_bytes())?;
+        functions.rewind()?;
+        io::copy(&mut functions, &mut out)
+    };
+    write().with_context(|| format!("write {}", path.display()))?;
     Ok(())
 }
 
@@ -170,6 +186,7 @@ fn compile(
     prep: &Prepared,
     output: &Output<'_>,
     [ir, glue, entries]: [String; 3],
+    functions: StoredFunctions,
     opts: &BuildOpts,
 ) -> Result<Vec<PathBuf>> {
     let parts = toolchain::count_parts(&prep.image);
@@ -190,15 +207,16 @@ fn compile(
             jobs.push(toolchain::compile_c(compiler, &path, &format!("{name}.o"), opts));
         }
     }
+    let (functions, file) = functions.finish()?;
     let source = |i| compiler.tmp.join(format!("lifted_{i}.ll"));
     let count = if is_split {
         // The data and the entries have relative pointers to each other.
         let entries = toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
-        split(&ir, parts, |i, text| {
+        split(&ir, (&functions, &file), parts as u64, |i, text| {
             write(&source(i), &if i == 0 { text + &entries } else { text })
         })?
     } else {
-        write(&source(0), &ir)?;
+        write_module(&source(0), &ir, &file)?;
         1
     };
     // The compilers need the memory.
@@ -228,7 +246,7 @@ pub fn cmd_build(
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, opts.cpu.as_deref())?;
-    let Translated { mut prep, lifted, glue, entries } = translate(
+    let Translated { mut prep, lifted, functions, glue, entries } = translate(
         &compiler,
         libraries,
         library,
@@ -246,7 +264,7 @@ pub fn cmd_build(
     let translated = mem::take(&mut prep.decoded).len() - prep.patches.len();
     let output =
         Output { name: &prep.lib_name, image: &prep.image, shared_exports: lifted.shared_exports };
-    let objects = compile(&compiler, &prep, &output, [lifted.ir, glue, entries], opts)?;
+    let objects = compile(&compiler, &prep, &output, [lifted.ir, glue, entries], functions, opts)?;
     linker::link(&compiler, &output, &objects, out, opts)?;
     println!("{}: {} translated, {} replaced", prep.lib_name, translated, prep.patches.len());
     Ok(())

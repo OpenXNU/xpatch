@@ -1,6 +1,7 @@
 use crate::ops::{BinOp, Cast, Icmp, Overflow};
 use crate::{IrType, Slot, Val};
 use core::fmt::{self, Write};
+use std::mem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Label(pub u64);
@@ -35,6 +36,11 @@ impl IrBuilder {
     #[must_use]
     pub fn finish(self) -> String {
         self.buf
+    }
+
+    /// Removes the text so far.
+    pub fn take(&mut self) -> String {
+        mem::take(&mut self.buf)
     }
 
     pub fn fresh(&mut self) -> Val {

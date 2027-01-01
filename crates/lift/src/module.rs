@@ -16,6 +16,7 @@ use patch::{
     original_symbol, translated_symbol,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 const TARGET_HEADER: &str = "\
 target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
@@ -52,6 +53,8 @@ pub struct Callable<'a> {
     pub guessed: &'a BTreeMap<u64, String>,
 }
 
+/// Gives each function to `store`, because together they can be larger than the memory. The output
+/// has the rest of the module.
 pub fn emit_module(
     image: &Image,
     decoded: &mut BTreeMap<u64, DecodedFn>,
@@ -59,6 +62,7 @@ pub fn emit_module(
     patches: &BTreeMap<String, PatchSpec>,
     abis: &ResolvedAbis,
     cpu_attributes: &str,
+    store: &mut dyn FnMut(&str) -> io::Result<()>,
 ) -> Result<LiftOutput, LiftError> {
     let Callable { exports: places, unexported, .. } = callable;
     let native_layouts = collect_native_layouts(image, &callable, patches, abis)?;
@@ -97,7 +101,8 @@ pub fn emit_module(
         swift_results: &swift.results,
         strict_fp: strict_functions(image, decoded),
     };
-    let mut export_bridges = emit_all_functions(&mut ir, decoded, places, patches, &ctx)?;
+    emit_functions(&mut ir, decoded, places, patches, &ctx, store)?;
+    let mut export_bridges = emit_exports(&mut ir, places, patches, &ctx);
     let entries = emit_entries(&mut ir, &addresses, callable, &ctx);
     let shared_exports = shared::emit_exports(&mut ir, image, &entries, &ctx);
     export_bridges.extend(unexported_bridges(unexported, &pointed));
@@ -250,13 +255,15 @@ fn retain_regs(retain: &Retain) -> NativeCallRegs {
     }
 }
 
-fn emit_all_functions(
+fn emit_functions(
     ir: &mut IrBuilder,
     decoded: &BTreeMap<u64, DecodedFn>,
     places: &BTreeMap<String, u64>,
     patches: &BTreeMap<String, PatchSpec>,
     ctx: &ModuleCtx<'_>,
-) -> Result<Vec<Export>, LiftError> {
+    store: &mut dyn FnMut(&str) -> io::Result<()>,
+) -> Result<(), LiftError> {
+    let rest = ir.take();
     let replaced: BTreeMap<u64, bool> =
         patches.iter().filter_map(|(n, p)| places.get(n).map(|&a| (a, p.calls_original))).collect();
     for (&start, f) in decoded {
@@ -274,7 +281,18 @@ fn emit_all_functions(
             ));
         }
         func::emit_direct_fn(ir, f, fplan, ctx)?;
+        store(&ir.take()).map_err(|error| LiftError::new(start, error.to_string()))?;
     }
+    ir.raw_line(&rest);
+    Ok(())
+}
+
+fn emit_exports(
+    ir: &mut IrBuilder,
+    places: &BTreeMap<String, u64>,
+    patches: &BTreeMap<String, PatchSpec>,
+    ctx: &ModuleCtx<'_>,
+) -> Vec<Export> {
     let mut export_bridges = Vec::new();
     for (name, &start) in places {
         let fplan = &ctx.plan.funcs[&start];
@@ -295,7 +313,7 @@ fn emit_all_functions(
             }
         }
     }
-    Ok(export_bridges)
+    export_bridges
 }
 
 fn emit_entries(
