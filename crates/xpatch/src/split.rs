@@ -1,5 +1,6 @@
 //! Splits a module into parts that can be compiled at the same time. The first one contains all
-//! data, because the distance between two symbols has to be known when their object is written.
+//! data, because LLVM can only write the distance between two symbols that it defines. Functions that
+//! data has relative pointers to get a weak placeholder there, which the linker replaces.
 use crate::stored::{self, Stored};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +11,7 @@ use std::ops::Range;
 /// Internal functions with this prefix are small, so each part gets its own copy.
 const HELPER_PREFIX: &str = "__xpatch_";
 const RELATIVE: &str = "i32 trunc (";
+const ALIAS: &str = " = alias ";
 
 #[derive(Default)]
 struct Module<'a> {
@@ -68,31 +70,41 @@ pub fn split(
         functions: functions.iter().map(|f| (f.name, f.signature)).collect(),
         helpers: copied.into_iter().collect(),
     };
+    let (aliases, data) = module.aliases_and_data(&symbols.functions);
+    let is_elsewhere = |name: &&str| symbols.functions.contains_key(name) || aliases.is_alias(name);
+    let placeholders: Vec<_> = module
+        .relative_pointers()
+        .filter(is_elsewhere)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|name| (name, placeholder(name)))
+        .collect();
+    write(0, symbols.part(&module.header, &data, &placeholders))?;
+
     let text = |function: &Function<'_>| match &function.body {
         Body::Text(text) => Ok((*text).to_string()),
         Body::Stored(place) => stored::read(file, place).context("read a translated function"),
     };
-    let near_data = module.functions_near_data();
-    let (first, rest): (Vec<_>, Vec<_>) =
-        functions.iter().partition(|function| near_data.contains(function.name));
-    let first: Vec<_> = first.into_iter().map(|f| Ok((f.name, text(f)?))).collect::<Result<_>>()?;
-    write(0, symbols.part(&module.header, &module.globals, &first))?;
-
-    let bytes: u64 = rest.iter().map(|function| function.size()).sum();
+    let bytes: u64 = functions.iter().map(Function::size).sum();
     let bytes_per_part = bytes / parts + 1;
     let (mut count, mut size) = (1, 0);
     let mut part = Vec::new();
-    for function in rest {
+    let write_part =
+        |count, part: &[(&str, String)], write: &mut dyn FnMut(usize, String) -> Result<()>| {
+            let aliases = aliases.of(part.iter().map(|(name, _)| *name));
+            write(count, symbols.part(&module.header, &aliases, part))
+        };
+    for function in &functions {
         size += function.size();
         part.push((function.name, text(function)?));
         if size >= bytes_per_part {
-            write(count, symbols.part(&module.header, &[], &mem::take(&mut part)))?;
+            write_part(count, &mem::take(&mut part), &mut write)?;
             count += 1;
             size = 0;
         }
     }
     if !part.is_empty() {
-        write(count, symbols.part(&module.header, &[], &part))?;
+        write_part(count, &part, &mut write)?;
         count += 1;
     }
     Ok(count)
@@ -128,15 +140,51 @@ impl<'a> Module<'a> {
         module
     }
 
-    /// Aliases and relative pointers only work in the object that contains the function.
-    fn functions_near_data(&self) -> BTreeSet<&'a str> {
-        let relative = self.globals.iter().flat_map(|(_, text)| {
+    fn relative_pointers(&self) -> impl Iterator<Item = &'a str> {
+        self.globals.iter().flat_map(|(_, text)| {
             text.split(RELATIVE).skip(1).filter_map(|value| references(value).next())
-        });
-        let aliases = self.globals.iter().filter(|(_, text)| text.contains(" = alias "));
-        let aliases = aliases.filter_map(|(_, text)| references(text).nth(1));
-        relative.chain(aliases).collect()
+        })
     }
+
+    /// An alias of a function only works in the object that contains the function.
+    fn aliases_and_data(
+        &self,
+        functions: &BTreeMap<&str, &str>,
+    ) -> (Aliases<'a>, Vec<(&'a str, &'a str)>) {
+        let mut aliases = Aliases::default();
+        let mut data = Vec::new();
+        for &(name, text) in &self.globals {
+            let target = references(text).nth(1).filter(|_| text.contains(ALIAS));
+            match target.filter(|target| functions.contains_key(target)) {
+                Some(target) => {
+                    aliases.names.insert(name);
+                    aliases.by_function.entry(target).or_default().push((name, text));
+                }
+                None => data.push((name, text)),
+            }
+        }
+        (aliases, data)
+    }
+}
+
+#[derive(Default)]
+struct Aliases<'a> {
+    names: BTreeSet<&'a str>,
+    by_function: BTreeMap<&'a str, Vec<(&'a str, &'a str)>>,
+}
+
+impl<'a> Aliases<'a> {
+    fn is_alias(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    fn of<'f>(&self, functions: impl Iterator<Item = &'f str>) -> Vec<(&'a str, &'a str)> {
+        functions.filter_map(|name| self.by_function.get(name)).flatten().copied().collect()
+    }
+}
+
+fn placeholder(name: &str) -> String {
+    format!("define weak hidden void @\"{name}\"() nounwind {{\n  unreachable\n}}")
 }
 
 /// The length of a function, or of a global variable and the lines that belong to it.
@@ -249,6 +297,7 @@ define internal i64 @__xpatch_helper(i64 %x) {
 }
 @state = internal thread_local global i64 0
 @data = internal global <{ i32 }> <{ i32 trunc (i64 sub (i64 ptrtoint (ptr @d_2 to i64), i64 ptrtoint (ptr @data to i64)) to i32) }>
+@other = alias void (), ptr @d_3
 declare i32 @person(...)
 attributes #0 = { uwtable }
 "#;
@@ -259,7 +308,7 @@ attributes #0 = { uwtable }
     ];
 
     #[test]
-    fn functions_near_data_stay_with_it() {
+    fn data_gets_placeholders_for_functions() {
         let mut parts = Vec::new();
         let tmp = tempfile::tempdir().unwrap();
         let mut stored = StoredFunctions::create(&tmp.path().join("functions.ll")).unwrap();
@@ -270,20 +319,21 @@ attributes #0 = { uwtable }
             Ok(())
         };
         assert_eq!(split(MODULE, (&functions, &file), 2, write).unwrap(), 3);
-        assert_eq!(parts.len(), 3);
-        assert!(parts[0].contains("@data = hidden global"));
-        assert!(parts[0].contains("define hidden i64 @d_2("));
-        assert!(parts[0].contains("declare dso_local hidden i64 @d_3(i64 %x) #0\n"));
-        assert!(!parts[0].contains("@__xpatch_helper"));
+        let [data, first, second] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+        assert!(data.contains("@data = hidden global"));
+        assert!(data.contains("define weak hidden void @\"d_2\"() nounwind {"));
+        assert!(!data.contains("@d_3") && !data.contains("@__xpatch_helper"));
 
-        assert!(parts[1].contains("define hidden i64 @d_1("));
-        assert!(parts[1].contains("declare dso_local hidden i64 @d_2("));
-        assert!(parts[1].contains("define internal i64 @__xpatch_helper("));
+        assert!(first.contains("define hidden i64 @d_1("));
+        assert!(first.contains("define hidden i64 @d_2("));
+        assert!(first.contains("declare dso_local hidden i64 @d_3(i64 %x) #0\n"));
+        assert!(first.contains("define internal i64 @__xpatch_helper("));
         let state = r#"@"state" = external dso_local hidden thread_local global i8"#;
-        assert!(parts[1].contains(state));
+        assert!(first.contains(state));
 
-        assert!(parts[2].contains("define hidden i64 @d_3("));
-        assert!(parts[2].contains("declare i32 @person(...)"));
+        assert!(second.contains("define hidden i64 @d_3("));
+        assert!(second.contains("@other = alias void (), ptr @d_3"));
+        assert!(second.contains("declare i32 @person(...)"));
         assert!(parts.iter().all(|part| part.contains("attributes #0")));
     }
 }
