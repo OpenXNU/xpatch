@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 const NOTHING: Insn = Insn::Branch(Branch::Nop);
 
 pub fn find_code_refs(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) {
-    let clear_refs = |(_, f): (&u64, &mut DecodedFn)| {
+    let mut changed: Vec<_> = funcs.values_mut().filter(|f| has_to_be_searched(f)).collect();
+    let clear_refs = |f: &mut &mut DecodedFn| {
         f.jump_tables.clear();
         f.symbol_addresses.clear();
         f.thread_vars.clear();
@@ -22,20 +23,31 @@ pub fn find_code_refs(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) {
         let records = &image.swift.async_records;
         f.async_callees =
             in_function.iter().filter_map(|addr| records.get(addr).copied()).collect();
-        (of_function, in_function)
+        f.built_addresses = Some(in_function);
+        of_function
     };
-    let (effects, addresses): (Vec<_>, Vec<_>) = funcs.par_iter_mut().map(clear_refs).unzip();
-    let addresses = addresses.into_iter().flatten().collect();
+    let effects: Vec<_> = changed.par_iter_mut().map(clear_refs).collect();
+    let changed: BTreeMap<u64, Vec<Effects>> =
+        changed.iter().map(|f| f.start).zip(effects).collect();
+    let addresses = funcs.values().filter_map(|f| f.built_addresses.as_ref()).flatten();
+    let addresses = addresses.copied().collect();
     let pointers = image.fixups.iter().filter_map(|fixup| match *fixup {
         Fixup::Rebase { vmaddr, target } if image.in_text(target) => Some((vmaddr, target)),
         _ => None,
     });
     let pointers = pointers.collect();
-    let funcs: Vec<_> = funcs.values_mut().zip(effects).collect();
-    funcs.into_par_iter().for_each(|(f, effects)| {
-        let index = f.index();
-        CodeRefs { image, addresses: &addresses, pointers: &pointers, index }.run(f, &effects);
+    funcs.par_iter_mut().for_each(|(start, f)| {
+        if let Some(effects) = changed.get(start) {
+            let index = f.index();
+            CodeRefs { image, addresses: &addresses, pointers: &pointers, index }.run(f, effects);
+        }
     });
+}
+
+/// The end of a jump table also depends on the addresses in other functions.
+fn has_to_be_searched(f: &DecodedFn) -> bool {
+    let jumps = |(_, insn): &(u64, Insn)| matches!(insn, Insn::Branch(Branch::JumpReg { .. }));
+    f.built_addresses.is_none() || f.insns.iter().any(jumps)
 }
 
 /// Every address that is built with `adr`, or `adrp` and `add`. A jump table ends before the
@@ -130,6 +142,7 @@ impl CodeRefs<'_> {
             }
             if self.checks_stack(insn, state) {
                 f.insns[i].1 = NOTHING;
+                f.built_addresses = None;
             }
         }
     }

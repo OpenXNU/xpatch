@@ -6,6 +6,7 @@ use arm64::{INSN_BYTES, PhysReg, Reg, RegSet, SpReg};
 use isa::branch::Branch;
 use isa::load_store::LoadStore;
 use isa::{BranchKind, Effects, Insn};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 const RESULT_POINTER: PhysReg = PhysReg::Gp(8);
@@ -20,10 +21,10 @@ const MAX_COPIED_INSNS: usize = 1 << 16;
 pub fn find_outlined(
     funcs: &BTreeMap<u64, DecodedFn>,
     convention: Convention,
-    is_entry: impl Fn(u64) -> bool,
+    is_entry: impl Fn(u64) -> bool + Sync,
 ) -> BTreeSet<u64> {
     let found: BTreeSet<u64> = funcs
-        .iter()
+        .par_iter()
         .filter(|(start, f)| !f.has_exception_table && !is_entry(**start))
         .filter(|(_, f)| straight_code(f).is_some_and(|code| depends_on_caller(&code, convention)))
         .map(|(&start, _)| start)
@@ -81,6 +82,7 @@ fn inline_calls(
         if f.insns.len() > MAX_COPIED_INSNS {
             return Err(PlanError::new(f.start, "outlined functions call each other"));
         }
+        f.built_addresses = None;
         f.insns[i - 1].1 = Insn::Branch(Branch::Uncond { target: free });
         let landing_pad = f.landing_pads.remove(&addr);
         if landing_pad.is_some() && body.iter().any(is_call) && changes_sp(body) {

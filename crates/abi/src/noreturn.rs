@@ -1,5 +1,6 @@
 use crate::function::DecodedFn;
 use isa::{BranchKind, Effects};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn find_noreturn(
@@ -10,9 +11,10 @@ pub(crate) fn find_noreturn(
     let mut noreturn = known;
     loop {
         let more: Vec<u64> = funcs
-            .values()
-            .filter(|f| !noreturn.contains(&f.start) && !returns(f, &effects[&f.start], &noreturn))
-            .map(|f| f.start)
+            .par_iter()
+            .filter(|(start, _)| !noreturn.contains(start))
+            .filter(|(start, f)| !returns(f, &effects[start], &noreturn))
+            .map(|(&start, _)| start)
             .collect();
         if more.is_empty() {
             return noreturn;

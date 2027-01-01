@@ -30,6 +30,8 @@ pub struct DecodedFn {
     /// Async functions that this function could call through a pointer.
     pub async_callees: BTreeSet<u64>,
     pub select_chains: BTreeMap<u64, SelectChain>,
+    /// The addresses that the code builds. Not known if it changed since they were searched.
+    pub(crate) built_addresses: Option<Vec<u64>>,
 }
 
 /// After this instruction, some values of a register continue with their own copy of the code.
@@ -115,6 +117,7 @@ impl DecodedFn {
             messages: BTreeMap::new(),
             async_callees: BTreeSet::new(),
             select_chains: BTreeMap::new(),
+            built_addresses: None,
         }
     }
 

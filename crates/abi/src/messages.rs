@@ -14,7 +14,8 @@ const TARGET: Reg = Reg::X16;
 /// Returns the selectors without known types.
 pub fn resolve_messages(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) -> BTreeSet<String> {
     let mut unknown = BTreeSet::new();
-    for f in funcs.values_mut() {
+    for f in funcs.values_mut().filter(|f| !f.messages.is_empty()) {
+        f.built_addresses = None;
         let mut free = f.free_address();
         for (addr, message) in core::mem::take(&mut f.messages) {
             let Some(i) = f.insns.iter().position(|&(other, _)| other == addr) else {
