@@ -5,13 +5,17 @@ use object::LittleEndian;
 use object::macho::{
     FileType, LC_LOAD_WEAK_DYLIB, MH_BUNDLE, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64,
 };
-use object::read::macho::{LoadCommandVariant, MachHeader as _, Nlist as _};
+use object::read::macho::{
+    LoadCommandVariant, MachHeader as _, Nlist as _, Section as _, Segment as _,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The last version with the old format for addresses that dyld fills in, and one with the new one.
 const VERSIONS: [&str; 2] = ["11.0", "13.0"];
+/// The content of a section that programs look up by its name, see `lib.c`.
+const SETTINGS: &[u8] = b"read by name";
 
 fn run(cmd: &mut Command) {
     let out = cmd.output().unwrap();
@@ -97,6 +101,7 @@ fn check(path: &Path, kind: FileType) {
     let header = MachHeader64::<LittleEndian>::parse(data, 0).unwrap();
     assert_eq!(header.filetype(LittleEndian), kind);
     let (mut libraries, mut symbols) = (Vec::new(), Vec::new());
+    let mut settings: &[u8] = &[];
     let mut commands = header.load_commands(LittleEndian, data, 0).unwrap();
     while let Some(command) = commands.next().unwrap() {
         let text = |name| String::from_utf8_lossy(command.string(LittleEndian, name).unwrap());
@@ -109,6 +114,14 @@ fn check(path: &Path, kind: FileType) {
             LoadCommandVariant::BuildVersion(version, _) => {
                 assert_eq!(version.sdk.get(LittleEndian).0, 0x000f_0200);
             }
+            LoadCommandVariant::Segment64(segment, sections) => {
+                for section in segment.sections(LittleEndian, sections).unwrap() {
+                    if section.name() == b"__settings" {
+                        let start = section.offset(LittleEndian) as usize;
+                        settings = &data[start..][..SETTINGS.len()];
+                    }
+                }
+            }
             LoadCommandVariant::Symtab(symtab) => {
                 let table =
                     symtab.symbols::<MachHeader64<LittleEndian>, _>(LittleEndian, data).unwrap();
@@ -120,6 +133,7 @@ fn check(path: &Path, kind: FileType) {
             _ => {}
         }
     }
+    assert_eq!(settings == SETTINGS, kind != MH_EXECUTE);
     let mut expected = Vec::new();
     if kind == MH_EXECUTE {
         expected.extend([("@rpath/liboptional.dylib", true), ("@rpath/lib.dylib", false)]);

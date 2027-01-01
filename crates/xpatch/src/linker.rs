@@ -3,7 +3,8 @@ use crate::linked_file;
 use crate::objc_sections::{self, HEADER_PAD};
 use crate::toolchain::ALIGN_FUNCTIONS;
 use anyhow::{Context, Result};
-use macho::{FileKind, Fixup, Image, LinkKind, LinkedLibrary, ThreadVar};
+use macho::{FileKind, Fixup, Image, LinkKind, LinkedLibrary, Section, ThreadVar};
+use object::macho::{S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, SEG_TEXT};
 use patch::Compiler;
 use patch::compiler::{MACOS_VERSION, find_tool, run};
 use std::collections::BTreeSet;
@@ -13,8 +14,25 @@ use std::process::Command;
 
 /// These are in libSystem. The code for exclusive accesses and for the counter uses them.
 const RUNTIME_SYMBOLS: [&str; 2] = ["_mach_absolute_time", "__tlv_bootstrap"];
-/// Programs without a bundle have their Info.plist here.
-const INFO_SECTION: (&str, &str) = ("__TEXT", "__info_plist");
+/// Sections with constants that compilers and linkers create. Programs look up all others by their
+/// names, for example the one with an Info.plist.
+const GENERATED_SECTIONS: [&str; 15] = [
+    "__const",
+    "__cstring",
+    "__dof_",
+    "__eh_frame",
+    "__gcc_except_tab",
+    "__init_offsets",
+    "__lazy_helpers",
+    "__literal",
+    "__objc_",
+    "__oslogstring",
+    "__swift",
+    "__text",
+    "__thread_starts",
+    "__unwind_info",
+    "__ustring",
+];
 
 /// What the new file is like, apart from its code.
 pub struct Output<'a> {
@@ -103,7 +121,7 @@ pub fn link_command(
     for path in &image.linkage.search_paths {
         cmd.args(["-rpath", path]);
     }
-    add_info(&mut cmd, compiler, image)?;
+    add_named_sections(&mut cmd, compiler, image)?;
     for (i, library) in image.linkage.libraries.iter().enumerate() {
         let stub = compiler.tmp.join(format!("library_{i}.tbd"));
         fs::write(&stub, library_stub(image, library)).context("write library stub")?;
@@ -129,14 +147,18 @@ fn sdk_version(sdk: u32) -> String {
     }
 }
 
-fn add_info(cmd: &mut Command, compiler: &Compiler, image: &Image) -> Result<()> {
-    let (segment, name) = INFO_SECTION;
-    let section = image.sections.iter().find(|s| s.segname == segment && s.sectname == name);
-    if let Some(section) = section {
-        let path = compiler.tmp.join("Info.plist");
+fn add_named_sections(cmd: &mut Command, compiler: &Compiler, image: &Image) -> Result<()> {
+    let has_name = |section: &&Section| {
+        section.segname == SEG_TEXT
+            && section.size > 0
+            && !GENERATED_SECTIONS.iter().any(|name| section.sectname.starts_with(name))
+            && section.flags & (S_ATTR_PURE_INSTRUCTIONS.0 | S_ATTR_SOME_INSTRUCTIONS.0) == 0
+    };
+    for section in image.sections.iter().filter(has_name) {
+        let path = compiler.tmp.join(format!("section{}", section.sectname));
         let bytes = image.read_vm(section.addr, usize::try_from(section.size)?)?;
-        fs::write(&path, bytes).context("write Info.plist")?;
-        cmd.args(["-sectcreate", segment, name]).arg(path);
+        fs::write(&path, bytes).with_context(|| format!("write {}", section.sectname))?;
+        cmd.args(["-sectcreate", SEG_TEXT, &section.sectname]).arg(path);
     }
     Ok(())
 }
