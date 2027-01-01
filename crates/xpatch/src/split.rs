@@ -16,7 +16,13 @@ struct Module<'a> {
     declarations: BTreeMap<&'a str, &'a str>,
 }
 
-pub fn split(ir: &str, parts: usize) -> Vec<String> {
+/// Gives the parts to `write` one after the other, because together they are as large as the
+/// module. Returns their number.
+pub fn split<E>(
+    ir: &str,
+    parts: usize,
+    mut write: impl FnMut(usize, String) -> Result<(), E>,
+) -> Result<usize, E> {
     let module = Module::parse(ir);
     let (copied, own): (Vec<_>, Vec<_>) =
         module.functions.iter().copied().partition(|(name, text)| is_helper(name, text));
@@ -32,21 +38,24 @@ pub fn split(ir: &str, parts: usize) -> Vec<String> {
     };
     let bytes: usize = rest.iter().map(|(_, text)| text.len()).sum();
     let bytes_per_part = bytes / parts + 1;
-    let mut out = vec![symbols.part(&module.header, &module.globals, &first)];
+    write(0, symbols.part(&module.header, &module.globals, &first))?;
+    let mut count = 1;
     let mut part = Vec::new();
     let mut size = 0;
     for function in rest {
         size += function.1.len();
         part.push(function);
         if size >= bytes_per_part {
-            out.push(symbols.part(&module.header, &[], &mem::take(&mut part)));
+            write(count, symbols.part(&module.header, &[], &mem::take(&mut part)))?;
+            count += 1;
             size = 0;
         }
     }
     if !part.is_empty() {
-        out.push(symbols.part(&module.header, &[], &part));
+        write(count, symbols.part(&module.header, &[], &part))?;
+        count += 1;
     }
-    out
+    Ok(count)
 }
 
 fn is_helper(name: &str, text: &str) -> bool {
@@ -215,7 +224,12 @@ attributes #0 = { uwtable }
 
     #[test]
     fn functions_near_data_stay_with_it() {
-        let parts = split(MODULE, 2);
+        let mut parts = Vec::new();
+        let count = split(MODULE, 2, |_, part| {
+            parts.push(part);
+            Ok::<(), ()>(())
+        });
+        assert_eq!(count, Ok(3));
         assert_eq!(parts.len(), 3);
         assert!(parts[0].contains("@data = hidden global"));
         assert!(parts[0].contains("define hidden i64 @d_2("));

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::io::{self, BufWriter, ErrorKind, Write as _};
+use std::mem;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -168,7 +169,7 @@ fn compile(
     compiler: &Compiler,
     prep: &Prepared,
     output: &Output<'_>,
-    [ir, glue, entries]: &[String; 3],
+    [ir, glue, entries]: [String; 3],
     opts: &BuildOpts,
 ) -> Result<Vec<PathBuf>> {
     let parts = toolchain::count_parts(&prep.image);
@@ -181,7 +182,7 @@ fn compile(
     for (name, text, opts) in [
         ("glue", glue.as_str(), opts),
         ("half_conversions", HALF_CONVERSIONS_C, no_lto),
-        ("entries", entries, opts),
+        ("entries", entries.as_str(), opts),
     ] {
         let path = compiler.tmp.join(format!("{name}.c"));
         write(&path, text)?;
@@ -189,16 +190,23 @@ fn compile(
             jobs.push(toolchain::compile_c(compiler, &path, &format!("{name}.o"), opts));
         }
     }
-    let mut sources = if is_split { split(ir, parts) } else { vec![ir.clone()] };
-    if is_split {
+    let source = |i| compiler.tmp.join(format!("lifted_{i}.ll"));
+    let count = if is_split {
         // The data and the entries have relative pointers to each other.
-        sources[0] += &toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
-    }
-    for (i, text) in sources.iter().enumerate() {
-        let path = compiler.tmp.join(format!("lifted_{i}.ll"));
-        write(&path, text)?;
+        let entries = toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
+        split(&ir, parts, |i, text| {
+            write(&source(i), &if i == 0 { text + &entries } else { text })
+        })?
+    } else {
+        write(&source(0), &ir)?;
+        1
+    };
+    // The compilers need the memory.
+    drop(ir);
+    for i in 0..count {
         let has_data = is_split && i == 0;
-        jobs.push(toolchain::compile_ir(compiler, &path, if has_data { no_lto } else { opts }));
+        let opts = if has_data { no_lto } else { opts };
+        jobs.push(toolchain::compile_ir(compiler, &source(i), opts));
     }
     for (i, patch) in prep.patches.values().enumerate() {
         jobs.push(toolchain::compile_patch(compiler, patch, &format!("patch_{i}.o"), opts)?);
@@ -220,7 +228,7 @@ pub fn cmd_build(
     let tmp = TempDir::new().context("create temp directory")?;
     let compiler = Compiler::new(tmp.path(), patch_dir)?;
     let cpu = toolchain::cpu_attributes(&compiler, opts.cpu.as_deref())?;
-    let Translated { prep, lifted, glue, entries } = translate(
+    let Translated { mut prep, lifted, glue, entries } = translate(
         &compiler,
         libraries,
         library,
@@ -235,16 +243,12 @@ pub fn cmd_build(
     let unknown = lifted.unknown_selectors.difference(&prep.simple_selectors).collect();
     note_selectors(&unknown, opts.verbose);
 
+    let translated = mem::take(&mut prep.decoded).len() - prep.patches.len();
     let output =
         Output { name: &prep.lib_name, image: &prep.image, shared_exports: lifted.shared_exports };
-    let objects = compile(&compiler, &prep, &output, &[lifted.ir, glue, entries], opts)?;
+    let objects = compile(&compiler, &prep, &output, [lifted.ir, glue, entries], opts)?;
     linker::link(&compiler, &output, &objects, out, opts)?;
-    println!(
-        "{}: {} translated, {} replaced",
-        prep.lib_name,
-        prep.decoded.len() - prep.patches.len(),
-        prep.patches.len()
-    );
+    println!("{}: {} translated, {} replaced", prep.lib_name, translated, prep.patches.len());
     Ok(())
 }
 
