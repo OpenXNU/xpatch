@@ -1,6 +1,6 @@
 //! The registers with the results of a function, from the types in its name.
 use super::layout::Layout;
-use super::types::Type;
+use super::types::{Kind, Type};
 use super::{CLOSURE, GETTER, MANGLED_PREFIX, Node, Parser, SUBSCRIPT_GETTER, WITNESS_SUFFIX};
 use crate::swift::own_types::OwnTypes;
 use arm64::RegSet;
@@ -53,11 +53,11 @@ impl Parser<'_> {
             self.pop_params()?
         };
         let values: Vec<_> = result.iter().flat_map(Type::values).collect::<Option<_>>()?;
-        let is_unclear = |value: &Layout| value.is_maybe_large || value.is_address;
-        (values.len() < 2 || !values.iter().any(is_unclear)).then_some(())?;
-        // The name does not tell if a protocol is only for classes. Their objects are returned in
-        // the first register instead of memory.
-        let can_be_object = values.iter().any(|value| value.is_address);
+        (values.len() < 2 || !values.iter().any(|value| value.is_maybe_large)).then_some(())?;
+        // Objects are returned in a register instead of memory. The name does not tell if a
+        // protocol is only for classes.
+        let can_be_object = self.has_associated_type || self.stack.iter().any(is_protocol);
+        (!can_be_object || !values.iter().any(|value| value.is_address)).then_some(())?;
         let direct = values.into_iter().filter(|value| !value.is_address).collect();
         let registers = Layout::of_struct(direct).registers();
         let mut results = if can_throw { ERROR } else { RegSet::EMPTY };
@@ -65,11 +65,12 @@ impl Parser<'_> {
             results |= first(registers.integers.len(), RegSet::gp);
             results |= first(registers.floats, RegSet::vec);
         }
-        if can_be_object {
-            results |= first(1, RegSet::gp);
-        }
         Some(results)
     }
+}
+
+fn is_protocol(node: &Node) -> bool {
+    matches!(node, Node::Type(Type { kind: Kind::Protocol, .. }))
 }
 
 /// The registers of this many arguments or results.
@@ -87,15 +88,16 @@ mod tests {
     #[test]
     fn results_from_names() {
         let known = [
-            ("$s7Library4MakeP4pathxSS_tcfCTq", first(1, RegSet::gp)),
-            ("$s7Library4MakeP4pathxSS_tKcfCTq", first(1, RegSet::gp) | ERROR),
-            ("$s7Library4MakeP5countSiyFTq", first(1, RegSet::gp)),
-            ("$s7Library4MakeP4nameSSyFTq", first(2, RegSet::gp)),
-            ("$s7Library4MakeP4stopyyFTq", RegSet::EMPTY),
+            ("$s7Library4MakeP5countSiyFTq", Some(first(1, RegSet::gp))),
+            ("$s7Library4MakeP4nameSSyKFTq", Some(first(2, RegSet::gp) | ERROR)),
+            ("$s7Library4MakeP4stopyyFTq", Some(RegSet::EMPTY)),
+            ("$s7Library4copyyxxlF", Some(RegSet::EMPTY)),
+            ("$s7Library4MakeP4pathxSS_tcfCTq", None),
+            ("$s7Library4MakeP4bothx_SityFTq", None),
+            ("$s7Library4MakeP4next7ElementQzyFTq", None),
         ];
         for (name, expected) in known {
-            assert_eq!(results(name, &OwnTypes::default()), Some(expected), "{name}");
+            assert_eq!(results(name, &OwnTypes::default()), expected, "{name}");
         }
-        assert_eq!(results("$s7Library4MakeP4bothx_SityFTq", &OwnTypes::default()), None);
     }
 }

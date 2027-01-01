@@ -50,6 +50,7 @@ struct Parser<'a> {
     stack: Vec<Node>,
     substitutions: Vec<Node>,
     identifiers: Identifiers,
+    has_associated_type: bool,
 }
 
 /// Returns `None` if the name cannot be read.
@@ -107,6 +108,7 @@ impl<'a> Parser<'a> {
             stack: Vec::new(),
             substitutions: Vec::new(),
             identifiers: Identifiers::default(),
+            has_associated_type: false,
         }
     }
 
@@ -270,6 +272,7 @@ impl<'a> Parser<'a> {
             self.stack.pop();
         }
         matches!(self.stack.pop()?, Node::Identifier(_)).then_some(())?;
+        self.has_associated_type = true;
         Some(self.substitute(Node::Type(Type::generic())))
     }
 
