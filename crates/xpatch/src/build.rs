@@ -5,7 +5,7 @@ use crate::linker;
 use crate::linker::Output;
 use crate::match_patch::{self, Prepared};
 use crate::method_types::TypeSources;
-use crate::split::split;
+use crate::split::Parts;
 use crate::stored::StoredFunctions;
 use crate::toolchain::{self, Lto, MAX_OPT_LEVEL};
 use crate::unsupported;
@@ -15,8 +15,8 @@ use macho::Image;
 use patch::{Compiler, GlueRequest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
-use std::fs::{self, File};
-use std::io::{self, BufWriter, ErrorKind, Seek as _, Write as _};
+use std::fs;
+use std::io::{self, BufWriter, ErrorKind, Write as _};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -77,7 +77,7 @@ fn translate(
     trap_unsupported: bool,
     change_image: impl FnOnce(&mut Image) -> Result<()>,
 ) -> Result<Translated> {
-    let mut functions = StoredFunctions::create(&compiler.tmp.join("functions.ll"))?;
+    let mut functions = StoredFunctions::default();
     let mut prep =
         match_patch::prepare(compiler, libraries, library, types, trap_unsupported, change_image)?;
     let callable = lift::Callable {
@@ -95,7 +95,7 @@ fn translate(
         &prep.patches,
         &prep.abis,
         options,
-        &mut |text| functions.add(text),
+        &mut |texts| functions.add(texts),
     )?;
     unsupported::check_functions(&lifted.trapped, trap_unsupported)?;
     for ty in &prep.abis.unknown_types {
@@ -161,23 +161,19 @@ pub fn cmd_ir(
     let cpu = toolchain::cpu_attributes(&compiler, None)?;
     let options = CodeOptions { cpu_attributes: &cpu, whole_vectors: false };
     let translated = translate(&compiler, libraries, library, types, options, false, |_| Ok(()))?;
-    let (_, functions) = translated.functions.finish()?;
-    write_module(out, &translated.lifted.ir, &functions)?;
+    write(out, &whole_module(translated.lifted.ir, &translated.functions)?)?;
     if let Some(path) = glue_out {
         write(path, &(include_generated(&translated.glue, tmp.path())? + &translated.entries))?;
     }
     Ok(())
 }
 
-fn write_module(path: &Path, ir: &str, mut functions: &File) -> Result<()> {
-    let mut write = || {
-        let mut out = File::create(path)?;
-        out.write_all(ir.as_bytes())?;
-        functions.rewind()?;
-        io::copy(&mut functions, &mut out)
-    };
-    write().with_context(|| format!("write {}", path.display()))?;
-    Ok(())
+fn whole_module(mut ir: String, functions: &StoredFunctions) -> Result<String> {
+    let mut reader = functions.reader();
+    for function in &functions.functions {
+        ir.push_str(reader.read(function)?);
+    }
+    Ok(ir)
 }
 
 fn include_generated(text: &str, tmp: &Path) -> Result<String> {
@@ -201,7 +197,7 @@ fn compile(
     prep: &Prepared,
     output: &Output<'_>,
     [ir, glue, entries]: [String; 3],
-    functions: StoredFunctions,
+    functions: &StoredFunctions,
     opts: &BuildOpts,
 ) -> Result<Vec<PathBuf>> {
     let parts = toolchain::count_parts(&prep.image);
@@ -210,6 +206,7 @@ fn compile(
     let opts = &BuildOpts { lto, ..opts.clone() };
     let no_lto = &BuildOpts { lto: Lto::Off, ..opts.clone() };
 
+    let split;
     let mut jobs = Vec::new();
     for (name, text, opts) in [
         ("glue", glue.as_str(), opts),
@@ -222,24 +219,21 @@ fn compile(
             jobs.push(toolchain::compile_c(compiler, &path, &format!("{name}.o"), opts));
         }
     }
-    let (functions, file) = functions.finish()?;
-    let source = |i| compiler.tmp.join(format!("lifted_{i}.ll"));
-    let count = if is_split {
+    if is_split {
         // The data and the entries have relative pointers to each other.
         let entries = toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
-        split(&ir, (&functions, &file), parts as u64, |i, text| {
-            write(&source(i), &if i == 0 { text + &entries } else { text })
-        })?
+        split = Parts::new(&ir, functions, parts);
+        let split = &split;
+        for i in 0..split.count() {
+            let (is_data, entries) = (i == 0, entries.clone());
+            let text = move || Ok(split.text(i)? + if is_data { &entries } else { "" });
+            let opts = if is_data { no_lto } else { opts };
+            let object = format!("lifted_{i}.o");
+            jobs.push(toolchain::compile_ir(compiler, Box::new(text), &object, opts));
+        }
     } else {
-        write_module(&source(0), &ir, &file)?;
-        1
-    };
-    // The compilers need the memory.
-    drop(ir);
-    for i in 0..count {
-        let has_data = is_split && i == 0;
-        let opts = if has_data { no_lto } else { opts };
-        jobs.push(toolchain::compile_ir(compiler, &source(i), opts));
+        let text = || whole_module(ir, functions);
+        jobs.push(toolchain::compile_ir(compiler, Box::new(text), "lifted.o", opts));
     }
     for (i, patch) in prep.patches.values().enumerate() {
         jobs.push(toolchain::compile_patch(compiler, patch, &format!("patch_{i}.o"), opts)?);
@@ -283,7 +277,7 @@ pub fn cmd_build(
     let translated = mem::take(&mut prep.decoded).len() - prep.patches.len();
     let output =
         Output { name: &prep.lib_name, image: &prep.image, shared_exports: lifted.shared_exports };
-    let objects = compile(&compiler, &prep, &output, [lifted.ir, glue, entries], functions, opts)?;
+    let objects = compile(&compiler, &prep, &output, [lifted.ir, glue, entries], &functions, opts)?;
     linker::link(&compiler, &output, &objects, out, opts)?;
     println!("{}: {} translated, {} replaced", prep.lib_name, translated, prep.patches.len());
     Ok(())

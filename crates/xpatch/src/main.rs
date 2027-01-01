@@ -27,12 +27,17 @@ use jobs::Runner;
 use libcxx::Libcxx;
 use libraries::Libraries;
 use method_types::TypeSources;
+use mimalloc::MiMalloc;
 use rayon::ThreadPoolBuilder;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{process, thread};
 use toolchain::{Lto, MAX_OPT_LEVEL};
+
+/// Returns memory to the system when a large library is done, which the compilers then use.
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 #[derive(Parser)]
 #[command(name = "xpatch", about = "Translates arm64 programs and libraries for macOS to x86_64")]

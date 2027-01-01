@@ -16,7 +16,6 @@ use patch::{
 };
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 
 const TARGET_HEADER: &str = "\
 target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
@@ -65,7 +64,7 @@ pub struct CodeOptions<'a> {
     pub whole_vectors: bool,
 }
 
-/// Gives each function to `store`, because together they can be larger than the memory. The output
+/// Gives the functions to `store`, because together they can be larger than the memory. The output
 /// has the rest of the module.
 pub fn emit_module(
     image: &Image,
@@ -74,7 +73,7 @@ pub fn emit_module(
     patches: &BTreeMap<String, PatchSpec>,
     abis: &ResolvedAbis,
     options: CodeOptions<'_>,
-    store: &mut dyn FnMut(&str) -> io::Result<()>,
+    store: &mut dyn FnMut(&[String]),
 ) -> Result<LiftOutput, LiftError> {
     let Callable { exports: places, unexported, .. } = callable;
     let native_layouts = collect_native_layouts(image, &callable, patches, abis)?;
@@ -282,7 +281,7 @@ fn emit_functions(
     places: &BTreeMap<String, u64>,
     patches: &BTreeMap<String, PatchSpec>,
     ctx: &ModuleCtx<'_>,
-    store: &mut dyn FnMut(&str) -> io::Result<()>,
+    store: &mut dyn FnMut(&[String]),
 ) -> Result<(), LiftError> {
     let rest = ir.take();
     let replaced: BTreeMap<u64, bool> =
@@ -293,13 +292,10 @@ fn emit_functions(
         let mut ir = IrBuilder::new();
         ir.whole_vectors = ctx.whole_vectors;
         func::emit_direct_fn(&mut ir, f, &ctx.plan.funcs[&start], ctx)?;
-        Ok((start, ir.finish()))
+        Ok(ir.finish())
     };
     for functions in functions.chunks(FUNCTIONS_IN_MEMORY) {
-        let texts: Vec<_> = functions.par_iter().map(emit).collect::<Result<_, LiftError>>()?;
-        for (start, text) in texts {
-            store(&text).map_err(|error| LiftError::new(start, error.to_string()))?;
-        }
+        store(&functions.par_iter().map(emit).collect::<Result<Vec<_>, LiftError>>()?);
     }
     ir.raw_line(&rest);
     Ok(())

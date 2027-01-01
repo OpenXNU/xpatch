@@ -1,11 +1,9 @@
 //! Splits a module into parts that can be compiled at the same time. The first one contains all
 //! data, because LLVM can only write the distance between two symbols that it defines. Functions that
 //! data has relative pointers to get a weak placeholder there, which the linker replaces.
-use crate::stored::{self, Stored};
-use anyhow::{Context as _, Result};
+use crate::stored::{Stored, StoredFunctions};
+use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
-use std::mem;
 use std::ops::Range;
 
 /// Internal functions with this prefix are small, so each part gets its own copy.
@@ -30,84 +28,105 @@ struct Function<'a> {
 
 enum Body<'a> {
     Text(&'a str),
-    Stored(&'a Range<u64>),
+    Stored(&'a Stored),
 }
 
 impl Function<'_> {
-    fn size(&self) -> u64 {
+    fn size(&self) -> usize {
         match &self.body {
-            Body::Text(text) => text.len() as u64,
-            Body::Stored(place) => place.end - place.start,
+            Body::Text(text) => text.len(),
+            Body::Stored(stored) => stored.bytes(),
         }
     }
 }
 
-/// Splits the module in `ir` and the functions in `file`. Gives the parts to `write` one after the
-/// other, because together they are as large as the module. Returns their number.
-pub fn split(
-    ir: &str,
-    (stored, file): (&[Stored], &File),
-    parts: u64,
-    mut write: impl FnMut(usize, String) -> Result<()>,
-) -> Result<usize> {
-    let module = Module::parse(ir);
-    let (copied, mut own): (Vec<_>, Vec<_>) =
-        module.functions.iter().copied().partition(|(name, text)| is_helper(name, text));
-    let in_module = own.drain(..).map(|(name, text)| Function {
-        name,
-        signature: text.lines().next().unwrap_or_default(),
-        body: Body::Text(text),
-    });
-    let in_file = stored.iter().filter_map(|Stored { signature, place }| {
-        let name = references(signature).next()?;
-        Some(Function { name, signature, body: Body::Stored(place) })
-    });
-    let functions: Vec<_> = in_file.chain(in_module).collect();
+pub struct Parts<'a> {
+    header: Vec<&'a str>,
+    symbols: Symbols<'a>,
+    aliases: Aliases<'a>,
+    data: Vec<(&'a str, &'a str)>,
+    placeholders: Vec<(&'a str, String)>,
+    functions: Vec<Function<'a>>,
+    stored: &'a StoredFunctions,
+    /// The functions of each part after the first one.
+    ranges: Vec<Range<usize>>,
+}
 
-    let symbols = Symbols {
-        declarations: &module.declarations,
-        globals: module.globals.iter().copied().collect(),
-        functions: functions.iter().map(|f| (f.name, f.signature)).collect(),
-        helpers: copied.into_iter().collect(),
-    };
-    let (aliases, data) = module.aliases_and_data(&symbols.functions);
-    let is_elsewhere = |name: &&str| symbols.functions.contains_key(name) || aliases.is_alias(name);
-    let placeholders: Vec<_> = module
-        .relative_pointers()
-        .filter(is_elsewhere)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|name| (name, placeholder(name)))
-        .collect();
-    write(0, symbols.part(&module.header, &data, &placeholders))?;
-
-    let text = |function: &Function<'_>| match &function.body {
-        Body::Text(text) => Ok((*text).to_string()),
-        Body::Stored(place) => stored::read(file, place).context("read a translated function"),
-    };
-    let bytes: u64 = functions.iter().map(Function::size).sum();
-    let bytes_per_part = bytes / parts + 1;
-    let (mut count, mut size) = (1, 0);
-    let mut part = Vec::new();
-    let write_part =
-        |count, part: &[(&str, String)], write: &mut dyn FnMut(usize, String) -> Result<()>| {
-            let aliases = aliases.of(part.iter().map(|(name, _)| *name));
-            write(count, symbols.part(&module.header, &aliases, part))
-        };
-    for function in &functions {
-        size += function.size();
-        part.push((function.name, text(function)?));
-        if size >= bytes_per_part {
-            write_part(count, &mem::take(&mut part), &mut write)?;
-            count += 1;
-            size = 0;
+impl<'a> Parts<'a> {
+    /// Splits the module in `ir` and the stored functions.
+    pub fn new(ir: &'a str, stored: &'a StoredFunctions, parts: usize) -> Self {
+        let module = Module::parse(ir);
+        let (copied, own): (Vec<_>, Vec<_>) =
+            module.functions.iter().copied().partition(|(name, text)| is_helper(name, text));
+        let in_module = own.into_iter().map(|(name, text)| Function {
+            name,
+            signature: text.lines().next().unwrap_or_default(),
+            body: Body::Text(text),
+        });
+        let outside = stored.functions.iter().filter_map(|function| {
+            let signature = &function.signature;
+            let name = references(signature).next()?;
+            Some(Function { name, signature, body: Body::Stored(function) })
+        });
+        let functions: Vec<_> = outside.chain(in_module).collect();
+        let signatures = functions.iter().map(|f| (f.name, f.signature)).collect();
+        let (aliases, data) = module.aliases_and_data(&signatures);
+        let is_elsewhere = |name: &&str| signatures.contains_key(name) || aliases.is_alias(name);
+        let placeholders: BTreeSet<_> = module.relative_pointers().filter(is_elsewhere).collect();
+        Self {
+            placeholders: placeholders.into_iter().map(|name| (name, placeholder(name))).collect(),
+            ranges: ranges(&functions, parts),
+            header: module.header,
+            symbols: Symbols {
+                declarations: module.declarations,
+                globals: module.globals.into_iter().collect(),
+                functions: signatures,
+                helpers: copied.into_iter().collect(),
+            },
+            aliases,
+            data,
+            functions,
+            stored,
         }
     }
-    if !part.is_empty() {
-        write_part(count, &part, &mut write)?;
-        count += 1;
+
+    pub fn count(&self) -> usize {
+        1 + self.ranges.len()
     }
-    Ok(count)
+
+    pub fn text(&self, part: usize) -> Result<String> {
+        let Some(range) = part.checked_sub(1).map(|index| self.ranges[index].clone()) else {
+            return Ok(self.symbols.part(&self.header, &self.data, &self.placeholders));
+        };
+        let mut reader = self.stored.reader();
+        let functions = self.functions[range].iter().map(|function| {
+            let text = match function.body {
+                Body::Text(text) => text.to_string(),
+                Body::Stored(stored) => reader.read(stored)?.to_string(),
+            };
+            Ok((function.name, text))
+        });
+        let functions = functions.collect::<Result<Vec<_>>>()?;
+        let aliases = self.aliases.of(functions.iter().map(|(name, _)| *name));
+        Ok(self.symbols.part(&self.header, &aliases, &functions))
+    }
+}
+
+/// Divides the functions into parts of about the same size.
+fn ranges(functions: &[Function<'_>], parts: usize) -> Vec<Range<usize>> {
+    let bytes_per_part = functions.iter().map(Function::size).sum::<usize>() / parts + 1;
+    let (mut out, mut start, mut size) = (Vec::new(), 0, 0);
+    for (i, function) in functions.iter().enumerate() {
+        size += function.size();
+        if size >= bytes_per_part {
+            out.push(start..i + 1);
+            (start, size) = (i + 1, 0);
+        }
+    }
+    if start < functions.len() {
+        out.push(start..functions.len());
+    }
+    out
 }
 
 fn is_helper(name: &str, text: &str) -> bool {
@@ -207,7 +226,7 @@ fn references(text: &str) -> impl Iterator<Item = &str> {
 }
 
 struct Symbols<'a> {
-    declarations: &'a BTreeMap<&'a str, &'a str>,
+    declarations: BTreeMap<&'a str, &'a str>,
     globals: BTreeMap<&'a str, &'a str>,
     /// Their first lines.
     functions: BTreeMap<&'a str, &'a str>,
@@ -287,7 +306,7 @@ fn declare_global(name: &str, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::Parts;
     use crate::stored::StoredFunctions;
 
     const MODULE: &str = r#"target triple = "x86_64-apple-macos13"
@@ -309,16 +328,10 @@ attributes #0 = { uwtable }
 
     #[test]
     fn data_gets_placeholders_for_functions() {
-        let mut parts = Vec::new();
-        let tmp = tempfile::tempdir().unwrap();
-        let mut stored = StoredFunctions::create(&tmp.path().join("functions.ll")).unwrap();
-        FUNCTIONS.iter().for_each(|text| stored.add(text).unwrap());
-        let (functions, file) = stored.finish().unwrap();
-        let write = |_, part| {
-            parts.push(part);
-            Ok(())
-        };
-        assert_eq!(split(MODULE, (&functions, &file), 2, write).unwrap(), 3);
+        let mut stored = StoredFunctions::default();
+        stored.add(&FUNCTIONS.map(String::from));
+        let parts = Parts::new(MODULE, &stored, 2);
+        let parts: Vec<_> = (0..parts.count()).map(|i| parts.text(i).unwrap()).collect();
         let [data, first, second] = parts.as_slice() else { panic!("{} parts", parts.len()) };
         assert!(data.contains("@data = hidden global"));
         assert!(data.contains("define weak hidden void @\"d_2\"() nounwind {"));

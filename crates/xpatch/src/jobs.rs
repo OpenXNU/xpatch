@@ -1,5 +1,5 @@
 use anyhow::Result;
-use patch::compiler::run;
+use patch::compiler::{run, run_with_input};
 use std::iter;
 use std::path::PathBuf;
 use std::process::Command;
@@ -7,9 +7,23 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
 /// A command and the file that it writes.
-pub struct Job {
+pub struct Job<'a> {
     pub cmd: Command,
     pub out: PathBuf,
+    pub input: Option<Input<'a>>,
+}
+
+/// Makes the text that the command reads, when it starts.
+pub type Input<'a> = Box<dyn FnOnce() -> Result<String> + Send + 'a>;
+
+impl Job<'_> {
+    fn run(mut self) -> Result<()> {
+        match self.input {
+            Some(text) => run_with_input(&mut self.cmd, &text()?)?,
+            None => run(&mut self.cmd)?,
+        };
+        Ok(())
+    }
 }
 
 /// Something that several threads share, like memory or processor cores.
@@ -58,15 +72,15 @@ impl Runner {
     }
 
     /// Returns the files of the commands in the order of `jobs`.
-    pub fn run_all(&self, jobs: Vec<Job>) -> Result<Vec<PathBuf>> {
+    pub fn run_all(&self, jobs: Vec<Job<'_>>) -> Result<Vec<PathBuf>> {
         let outputs = jobs.iter().map(|job| job.out.clone()).collect();
         let workers = self.threads.min(jobs.len());
         let queue = Mutex::new(jobs.into_iter());
         let next = || queue.lock().ok()?.next();
         let work = || {
-            iter::from_fn(next).try_for_each(|mut job| {
+            iter::from_fn(next).try_for_each(|job| {
                 let _core = self.cores.take(1);
-                run(&mut job.cmd).map(drop)
+                job.run()
             })
         };
         thread::scope(|scope| {

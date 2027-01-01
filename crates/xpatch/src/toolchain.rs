@@ -1,5 +1,5 @@
 use crate::build::BuildOpts;
-use crate::jobs::Job;
+use crate::jobs::{Input, Job};
 use crate::linker::{Output, link_command};
 use anyhow::{Context, Result};
 use arm64::INSN_BYTES;
@@ -62,11 +62,22 @@ pub fn count_parts(image: &Image) -> usize {
     usize::try_from(parts).unwrap_or(MAX_PARTS).clamp(1, MAX_PARTS)
 }
 
-pub fn compile_ir(compiler: &Compiler, source: &Path, opts: &BuildOpts) -> Job {
-    compile_ir_to(compiler, source, source.with_extension("o"), opts)
+pub fn compile_ir<'a>(
+    compiler: &Compiler,
+    text: Input<'a>,
+    object: &str,
+    opts: &BuildOpts,
+) -> Job<'a> {
+    let job = compile_ir_file(compiler, Path::new("-"), compiler.tmp.join(object), opts);
+    Job { input: Some(text), ..job }
 }
 
-fn compile_ir_to(compiler: &Compiler, source: &Path, out: PathBuf, opts: &BuildOpts) -> Job {
+fn compile_ir_file(
+    compiler: &Compiler,
+    source: &Path,
+    out: PathBuf,
+    opts: &BuildOpts,
+) -> Job<'static> {
     let mut cmd = Command::new(&compiler.clang);
     cmd.args(["-target", X86_64_TARGET, "-Wno-override-module", "-x", "ir"]);
     compile(cmd, source, out, opts)
@@ -80,7 +91,12 @@ pub fn assembly_ir(compiler: &Compiler, source: &Path) -> Result<String> {
     Ok(ir.split_inclusive('\n').filter(|line| line.starts_with("module asm ")).collect())
 }
 
-pub fn compile_c(compiler: &Compiler, source: &Path, object: &str, opts: &BuildOpts) -> Job {
+pub fn compile_c(
+    compiler: &Compiler,
+    source: &Path,
+    object: &str,
+    opts: &BuildOpts,
+) -> Job<'static> {
     let mut cmd = compiler.clang(X86_64_TARGET);
     cmd.arg("-fexceptions");
     compile(cmd, source, compiler.tmp.join(object), opts)
@@ -91,7 +107,7 @@ pub fn compile_patch(
     patch: &PatchSpec,
     object: &str,
     opts: &BuildOpts,
-) -> Result<Job> {
+) -> Result<Job<'static>> {
     if patch.kind == PatchKind::C {
         return Ok(compile_c(compiler, &patch.path, object, opts));
     }
@@ -103,10 +119,10 @@ pub fn compile_patch(
         cmd.arg(format!("-Ctarget-cpu={cpu}"));
     }
     cmd.arg("--emit=obj").arg(&patch.path).arg("-o").arg(&out);
-    Ok(Job { cmd, out })
+    Ok(Job { cmd, out, input: None })
 }
 
-fn compile(mut cmd: Command, source: &Path, out: PathBuf, opts: &BuildOpts) -> Job {
+fn compile(mut cmd: Command, source: &Path, out: PathBuf, opts: &BuildOpts) -> Job<'static> {
     cmd.arg(format!("-O{}", opts.opt_level));
     match opts.lto {
         Lto::Off => {}
@@ -115,7 +131,7 @@ fn compile(mut cmd: Command, source: &Path, out: PathBuf, opts: &BuildOpts) -> J
     }
     cmd.args(cpu_args(opts.cpu.as_deref()));
     cmd.arg("-c").arg(source).arg("-o").arg(&out);
-    Job { cmd, out }
+    Job { cmd, out, input: None }
 }
 
 /// Compiles the parts after ThinLTO has decided which functions to copy between them. lld could do
@@ -135,7 +151,7 @@ pub fn optimize_parts(
     let jobs = parts.iter().map(|part| {
         let mut index = part.clone().into_os_string();
         index.push(".thinlto.bc");
-        let mut job = compile_ir_to(compiler, part, part.with_extension("final.o"), opts);
+        let mut job = compile_ir_file(compiler, part, part.with_extension("final.o"), opts);
         let mut argument = OsString::from("-fthinlto-index=");
         argument.push(index);
         job.cmd.arg(argument).args(ALIGN_FUNCTIONS);

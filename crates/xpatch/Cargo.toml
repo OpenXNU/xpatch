@@ -14,7 +14,9 @@ declarations = { path = "../declarations" }
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 lift = { path = "../lift" }
+lz4_flex.workspace = true
 macho = { path = "../macho" }
+mimalloc.workspace = true
 patch = { path = "../patch" }
 object.workspace = true
 rayon.workspace = true

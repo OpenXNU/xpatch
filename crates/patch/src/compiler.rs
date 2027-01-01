@@ -1,7 +1,8 @@
 use crate::PatchError;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub const X86_64_TARGET: &str = "x86_64-apple-macos13";
 pub const MACOS_VERSION: &str = "13.0";
@@ -65,11 +66,21 @@ pub fn find_tool(name: &str) -> Result<String, PatchError> {
 }
 
 pub fn run(cmd: &mut Command) -> Result<Vec<u8>, PatchError> {
+    run_with_input(cmd, "")
+}
+
+/// The command reads the text from its standard input.
+pub fn run_with_input(cmd: &mut Command, input: &str) -> Result<Vec<u8>, PatchError> {
     let program = PathBuf::from(cmd.get_program());
-    let out = cmd
-        .env("MACOSX_DEPLOYMENT_TARGET", MACOS_VERSION)
-        .output()
-        .map_err(|e| PatchError::new(&program, e.to_string()))?;
+    let error = |e: io::Error| PatchError::new(&program, e.to_string());
+    cmd.env("MACOSX_DEPLOYMENT_TARGET", MACOS_VERSION);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(error)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A command that fails does not read everything, and its message tells why.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(error)?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
