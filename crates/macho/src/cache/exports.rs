@@ -1,4 +1,4 @@
-use super::file::Cache;
+use super::file::{Cache, Contents};
 use crate::commands::parse_commands;
 use crate::fixups::symbol_name;
 use crate::linkage::{LinkKind, LinkedLibrary};
@@ -78,14 +78,20 @@ impl Imports {
     }
 }
 
-impl Cache {
-    /// The header and load commands of a library.
-    pub(super) fn header(&self, name: &str) -> Result<Vec<u8>, MachoError> {
-        let start = self.start_of(name)?;
+impl Contents {
+    /// The header and load commands of the library that starts here.
+    pub(super) fn header(&self, start: u64) -> Result<Vec<u8>, MachoError> {
         let len = size_of::<MachHeader64<LE>>() as u64;
         let bytes = self.read(start, len)?;
         let header = MachHeader64::<LE>::parse(bytes.as_slice(), 0)?;
         self.read(start, len + u64::from(header.sizeofcmds.get(LE)))
+    }
+}
+
+impl Cache {
+    /// The header and load commands of a library.
+    pub(super) fn header(&self, name: &str) -> Result<Vec<u8>, MachoError> {
+        self.contents.header(self.start_of(name)?)
     }
 
     pub(super) fn areas_of(&self, name: &str) -> Result<Vec<Range<u64>>, MachoError> {

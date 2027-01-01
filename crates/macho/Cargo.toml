@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon.workspace = true
 arm64 = { path = "../arm64" }
 object.workspace = true
 thiserror.workspace = true
