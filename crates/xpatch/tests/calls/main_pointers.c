@@ -1,6 +1,10 @@
+#include <stdlib.h>
 #include "signatures.h"
 #include <stdio.h>
 #include <string.h>
+
+/* Translated code does not call it. */
+void __chkstk_darwin(void) { abort(); }
 
 three native_apply(shifter *f, three x) { return f(x, 1.5L); }
 
@@ -67,6 +71,6 @@ void run_types(void *(*find)(const char *), FILE *out)
 	for (long i = 0; i < 4; i++)
 		fprintf(out, "%ld %ld %ld ", F(sum_squares_after)(i), F(sum_squares)(i), F(add_squares)(i, 7));
 	for (long i = 1; i < 5; i++)
-		fprintf(out, "%ld %ld ", F(pointer_switch)(i), F(label_in_frame)(i));
+		fprintf(out, "%ld %ld %ld ", F(pointer_switch)(i), F(label_in_frame)(i), F(checked_frame)(i));
 	fprintf(out, "%ld\n", F(load_signed)(&value));
 }

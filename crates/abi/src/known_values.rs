@@ -26,6 +26,7 @@ pub(crate) enum Known {
     ThreadVarGetter(u64),
     Selector(u64),
     Send(Send),
+    StackCheck,
 }
 
 pub(crate) const SELECTOR: Reg = Reg::X1;
@@ -213,6 +214,8 @@ fn load_pointer(image: &Image, addr: u64) -> Option<Known> {
         return Some(Known::Selector(addr));
     } else if let Some(&send) = image.objc.send_pointers.get(&addr) {
         return Some(Known::Send(send));
+    } else if image.stack_checks.contains(&addr) {
+        return Some(Known::StackCheck);
     }
     let thread_vars = &image.thread_vars;
     if let Some(&var) = thread_vars.pointers.get(&addr) {

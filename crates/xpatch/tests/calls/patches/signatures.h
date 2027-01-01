@@ -80,6 +80,7 @@ long sum_squares(long n);
 long add_squares(long n, long sum);
 long pointer_switch(long n);
 long label_in_frame(long n);
+long checked_frame(long n);
 double rounding_width(double a, double b);
 int raised_flags(double a, double b);
 double restored_environment(double a, double b);

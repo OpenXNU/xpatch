@@ -18,6 +18,7 @@ use object::read::macho::MachHeader;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+const CHECK_STACK: &str = "__chkstk_darwin";
 const INSN_BYTES: usize = 4;
 pub(crate) const MAIN: &str = "main";
 
@@ -88,6 +89,8 @@ pub struct Image {
     pub weak_exports: BTreeSet<String>,
     pub reexports: Vec<Reexport>,
     pub stubs: BTreeMap<u64, String>,
+    /// Stubs of the function that touches the pages of large stack frames, and pointers to it.
+    pub stack_checks: BTreeSet<u64>,
     pub fixups: Vec<Fixup>,
     pub has_imports: bool,
     pub foreign_imports: BTreeSet<String>,
@@ -194,6 +197,18 @@ impl Image {
         self.stubs.values().chain(bound).cloned().collect()
     }
 
+    /// The function does not follow any calling convention. LLVM adds the calls that x86_64 needs.
+    pub fn leave_out_stack_checks(&mut self) {
+        let checks = self.stubs.iter().filter(|(_, name)| *name == CHECK_STACK);
+        self.stack_checks.extend(checks.map(|(&addr, _)| addr));
+        let pointers = self.fixups.iter().filter_map(|fixup| match fixup {
+            Fixup::Bind { vmaddr, symbol, .. } if symbol == CHECK_STACK => Some(*vmaddr),
+            _ => None,
+        });
+        self.stack_checks.extend(pointers);
+        self.stubs.retain(|addr, _| !self.stack_checks.contains(addr));
+    }
+
     pub fn rename_import(&mut self, name: &str, new_name: &str) {
         let bound = self.fixups.iter_mut().filter_map(|fixup| match fixup {
             Fixup::Bind { symbol, .. } => Some(symbol),
@@ -287,6 +302,7 @@ impl Contents<'_> {
             weak_exports: self.weak_exports,
             reexports: self.reexports,
             stubs,
+            stack_checks: BTreeSet::new(),
             fixups,
             has_imports,
             foreign_imports,

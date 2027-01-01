@@ -8,6 +8,8 @@ use isa::{BranchKind, Effects, Insn};
 use macho::{Fixup, Image, Send};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+const NOTHING: Insn = Insn::Branch(Branch::Nop);
+
 pub fn find_code_refs(image: &Image, funcs: &mut BTreeMap<u64, DecodedFn>) {
     let mut effects = Vec::new();
     let mut addresses = BTreeSet::new();
@@ -85,6 +87,9 @@ impl CodeRefs<'_> {
                 f.thread_vars.insert(addr, var);
                 now = thread_var_effects(insn);
             }
+            if self.checks_stack(insn, &state) {
+                now = isa::probe(addr, NOTHING);
+            }
             f.messages.remove(&addr);
             if let Some(message) = self.sent_message(insn, &state) {
                 f.messages.insert(addr, message);
@@ -111,11 +116,26 @@ impl CodeRefs<'_> {
         }
         for (i, state) in states.iter().enumerate() {
             let (addr, insn) = f.insns[i];
-            if let Some(state) = state
-                && let Some(pointer) = self.symbol_address(insn, state)
-            {
+            let Some(state) = state else {
+                continue;
+            };
+            if let Some(pointer) = self.symbol_address(insn, state) {
                 f.symbol_addresses.insert(addr, pointer);
             }
+            if self.checks_stack(insn, state) {
+                f.insns[i].1 = NOTHING;
+            }
+        }
+    }
+
+    /// The function keeps all registers, and LLVM adds the calls that x86_64 needs.
+    fn checks_stack(&self, insn: Insn, state: &State) -> bool {
+        match insn {
+            Insn::Branch(Branch::Call { target }) => self.image.stack_checks.contains(&target),
+            Insn::Branch(Branch::CallReg { rn }) => {
+                get(state, rn.into()) == Some(Known::StackCheck)
+            }
+            _ => false,
         }
     }
 

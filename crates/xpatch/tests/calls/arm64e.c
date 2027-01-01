@@ -43,6 +43,13 @@ FUNCTION(label_in_frame,
 	"cbnz x2, _label_in_frame_loop\n"
 	"ins v8.d[1], x1\n mov x0, v8.d[1]\n fmov d8, d8\n"
 	"ldr q8, [sp, #16]\n add sp, sp, #32\n ret\n");
+
+/* The function that checks the stack keeps all registers. */
+FUNCTION(checked_frame,
+	"stp x29, x30, [sp, #-16]!\n mov x3, x0\n mov x9, #64\n bl ___chkstk_darwin\n"
+	"adrp x17, ___chkstk_darwin@GOTPAGE\n ldr x16, [x17, ___chkstk_darwin@GOTPAGEOFF]\n blr x16\n"
+	"sub sp, sp, #64\n str x3, [sp, #8]\n ldr x0, [sp, #8]\n"
+	"add sp, sp, #64\n ldp x29, x30, [sp], #16\n ret\n");
 #else
 long checked_switch(int i) { return i == 1 ? 20 : i == 2 ? 30 : 10; }
 long load_signed(const long *p) { return *p; }
@@ -52,4 +59,5 @@ long sum_squares(long n) { return squares(n, 0); }
 long add_squares(long n, long sum) { return squares(n, sum); }
 long pointer_switch(long n) { return n & 1 ? -n : n * 2; }
 long label_in_frame(long n) { return n * (n + 1) / 2; }
+long checked_frame(long n) { return n; }
 #endif

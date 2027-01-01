@@ -37,6 +37,7 @@ impl Libraries {
         let mut image = image.with_context(|| format!("parse {}", path.display()))?;
         image.remove_constants(|addr, word| isa::decode(addr, word).is_ok())?;
         image.leave_out_retain_variants();
+        image.leave_out_stack_checks();
         join_functions(&mut image)?;
         image.share_types()?;
         if let Some(cache) = self.cache.as_ref().filter(|_| self.has_translated_macos()) {
