@@ -177,7 +177,7 @@ All data is in the first part. Objective-C and Swift metadata contains relative 
 
 ## arm64e
 
-Universal files can contain an arm64 and an arm64e version of the library. xpatch uses arm64 if both exist, because the code does the same with fewer instructions.
+Universal files can contain an arm64 and an arm64e version of the library. xpatch uses arm64 if both exist, because the code does the same with fewer instructions. The programs of macOS 27 have a second arm64e version for newer processors, which is only used if it is the only one.
 
 Pointers are not signed on x86_64. Instructions that sign or check a pointer are removed, together with the comparison that compilers add after them to crash on a wrong signature.
 
