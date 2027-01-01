@@ -32,7 +32,7 @@ pub(crate) fn summarize_registers(
     let mut can_stop = noreturn.contains(&f.start);
     for &e in effects {
         can_stop |= match e.branch {
-            BranchKind::Trap => true,
+            BranchKind::Trap | BranchKind::CallIndirect { returns: false } => true,
             BranchKind::Call(t) => noreturn.contains(&t),
             _ => false,
         };

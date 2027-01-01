@@ -219,7 +219,7 @@ pub fn plan_program(
     pointed: &BTreeSet<u64>,
 ) -> Result<ProgramPlan, PlanError> {
     let Outside { natives: native_targets, untyped, convention, .. } = *outside;
-    let effects = find_effects(funcs, untyped);
+    let effects = find_effects(funcs, untyped, outside.noreturn);
     let natives = native_targets.iter().filter(|(_, n)| n.noreturn).map(|(&addr, _)| addr);
     let natives = natives.chain(outside.noreturn.iter().copied());
     let noreturn = find_noreturn(funcs, &effects, natives.collect());
@@ -287,12 +287,13 @@ fn find_unknown_args(
 fn find_effects(
     funcs: &BTreeMap<u64, DecodedFn>,
     untyped: &BTreeMap<u64, String>,
+    known_noreturn: &BTreeSet<u64>,
 ) -> BTreeMap<u64, Vec<Effects>> {
     let mut all: BTreeMap<u64, Vec<Effects>> =
         funcs.iter().map(|(&start, f)| (start, f.effects())).collect();
     let is_untyped = |target: &u64| untyped.contains_key(target);
-    let mut noreturn: BTreeSet<u64> =
-        untyped.iter().filter(|(_, name)| name.contains(THROW)).map(|(&addr, _)| addr).collect();
+    let throws = untyped.iter().filter(|(_, name)| name.contains(THROW)).map(|(&addr, _)| addr);
+    let mut noreturn: BTreeSet<u64> = throws.chain(known_noreturn.iter().copied()).collect();
     // The compiler only ends a function with a call if it does not return.
     for (f, effects) in funcs.values().zip(all.values()) {
         noreturn.extend(effects.iter().enumerate().filter_map(|(i, e)| match e.branch {

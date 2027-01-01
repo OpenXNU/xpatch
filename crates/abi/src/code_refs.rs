@@ -116,9 +116,14 @@ impl CodeRefs<'_> {
         }
         for (i, state) in states.iter().enumerate() {
             let (addr, insn) = f.insns[i];
-            let Some(state) = state else {
-                continue;
-            };
+            // Assembly code can have sends that nothing leads to.
+            let state = &state.unwrap_or_else(|| {
+                let state = State::default();
+                if let Some(message) = self.sent_message(insn, &state) {
+                    f.messages.insert(addr, message);
+                }
+                state
+            });
             if let Some(pointer) = self.symbol_address(insn, state) {
                 f.symbol_addresses.insert(addr, pointer);
             }
