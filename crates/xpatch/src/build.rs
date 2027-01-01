@@ -7,7 +7,7 @@ use crate::split::split;
 use crate::stored::StoredFunctions;
 use crate::toolchain::{self, Lto};
 use crate::{jobs, linker};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use lift::{LiftOutput, Undeclared};
 use macho::Image;
 use patch::{Compiler, GlueRequest};
@@ -22,6 +22,7 @@ use tempfile::TempDir;
 /// The name for code that runs on all CPUs that macOS for x86_64 supports.
 const ANY_CPU: &str = "any";
 const THIS_CPU: &str = "native";
+const FMA_FUNCTIONS: [&str; 2] = ["fma", "fmaf"];
 const HALF_CONVERSIONS_C: &str = include_str!("half_conversions.c");
 
 #[derive(Clone)]
@@ -45,6 +46,15 @@ pub fn select_cpu(name: Option<String>) -> Option<String> {
         Some(name) => (name != ANY_CPU).then_some(name),
         None => cfg!(target_arch = "x86_64").then(|| THIS_CPU.to_string()),
     }
+}
+
+/// Without an instruction for it, LLVM calls `fma`, and these functions would call themselves.
+fn check_fma(image: &Image, cpu: Option<&str>) -> Result<()> {
+    let defined = FMA_FUNCTIONS.iter().find(|&&name| image.exports.contains_key(name));
+    if let (Some(name), None) = (defined, cpu) {
+        bail!("{name} needs a CPU with FMA instructions, build with --cpu haswell or a newer one");
+    }
+    Ok(())
 }
 
 struct Translated {
@@ -253,7 +263,10 @@ pub fn cmd_build(
         &opts.types,
         &cpu,
         opts.trap_unsupported,
-        |image| opts.libcxx.as_ref().map_or(Ok(()), |libcxx| libcxx.use_in(image, out)),
+        |image| {
+            check_fma(image, opts.cpu.as_deref())?;
+            opts.libcxx.as_ref().map_or(Ok(()), |libcxx| libcxx.use_in(image, out))
+        },
     )?;
     warn_undeclared(&prep, &lifted.undeclared, opts);
     warn_guessed(&prep.guessed_imports);
