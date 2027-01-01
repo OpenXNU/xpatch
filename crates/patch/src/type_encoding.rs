@@ -1,5 +1,5 @@
 use core::fmt::Write as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const POINTER: &str = "void *";
 const REGISTER_ARGS: usize = 8;
@@ -20,16 +20,23 @@ pub(crate) fn works_without_types(types: &[String]) -> bool {
 pub(crate) struct Structs {
     pub definitions: String,
     names: BTreeMap<String, String>,
+    /// Structs without any data.
+    empty: BTreeSet<String>,
 }
 
 impl Structs {
     /// Returns the result and the arguments of a method as C types. There is none if the encoding
-    /// leaves out something that has to be known, like the type of a vector.
+    /// leaves out something that has to be known, like the type of a vector or the fields of a
+    /// struct.
     pub fn method_types(&mut self, encoding: &str) -> Option<Vec<String>> {
         let mut parser = Parser { text: encoding, structs: self };
         let mut types = Vec::new();
         while !parser.text.is_empty() {
-            types.push(parser.ty()?);
+            let ty = parser.ty()?;
+            if parser.structs.empty.contains(&ty) {
+                return None;
+            }
+            types.push(ty);
             // Size of all arguments, or the offset of this one.
             let is_offset = |c: char| c.is_ascii_digit() || c == '-' || c == '+';
             parser.text = parser.text.trim_start_matches(is_offset);
@@ -161,11 +168,19 @@ impl Parser<'_> {
         self.text = fields;
         let mut out = String::new();
         let mut count = 0;
+        let mut is_empty = true;
         while !self.eat(close) {
-            let _ = write!(out, "{} ", self.field(&format!("f{count}"))?);
+            let field = self.field(&format!("f{count}"))?;
+            let ty = field.split_once(' ').map_or("", |(ty, _)| ty);
+            is_empty &= self.structs.empty.contains(ty) || field.contains("[0]");
+            let _ = write!(out, "{field} ");
             count += 1;
         }
-        Some(self.structs.define(keyword, &out))
+        let name = self.structs.define(keyword, &out);
+        if is_empty {
+            self.structs.empty.insert(name.clone());
+        }
+        Some(name)
     }
 
     fn field(&mut self, name: &str) -> Option<String> {

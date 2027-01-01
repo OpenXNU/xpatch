@@ -39,6 +39,8 @@ static long live;
 	va_end(args);
 	return sum;
 }
+- (struct exact)twice:(struct exact)e { return (struct exact){ { e.first.value * 2 }, e.second + number }; }
+- (long)ignore:(struct nothing)n { return number; }
 - (void)fail { @throw self; }
 @end
 
@@ -56,6 +58,7 @@ static long live;
 	return of_super;
 }
 - (long double)exact:(long double)x { return [super exact:x] + 1; }
+- (struct exact)twice:(struct exact)e { return [super twice:[super twice:e]]; }
 @end
 
 @implementation Shape (More)
@@ -82,6 +85,9 @@ long shapes(long x) {
 	note(p.a * 7 + (long)p.b);
 	note(total([square bounds:(struct rect){ 1, 2, 3, half(x) }]));
 	note((long)(9 * [square exact:half(x)]));
+	struct exact e = [square twice:(struct exact){ { half(x) }, x }];
+	note((long)(4 * e.first.value) + e.second);
+	note([shape ignore:(struct nothing){}]);
 	note([square numbers].v[4] + [shape numbers].v[0]);
 	note([shape a:1 b:2 c:3 d:4 e:x f:-6 g:7 h:0.5]);
 	note([square isKindOfClass:[Shape class]] * 2 + [shape isKindOfClass:[Square class]]);

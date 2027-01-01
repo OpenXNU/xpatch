@@ -51,6 +51,8 @@ __attribute__((objc_root_class))
 - (struct rect)bounds:(struct rect)r;
 - (long double)exact:(long double)x;
 - (long)a:(long)a b:(long)b c:(long)c d:(long)d e:(long)e f:(int)f g:(short)g h:(double)h;
+- (struct exact)twice:(struct exact)e;
+- (long)ignore:(struct nothing)n;
 - (void)fail;
 - (long)add:(int)count, ...;
 @end

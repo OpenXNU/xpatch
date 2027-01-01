@@ -176,8 +176,10 @@ fn add_sends(
             continue;
         };
         for send in Send::ALL {
+            let function = send_name(send, name);
             abi.send = Some(send_symbol(&ir, send, name));
-            funcs.insert(send_name(send, name), abi.clone());
+            let arm64_structs = abi.arm64_structs.replace(name, &function);
+            funcs.insert(function, NativeAbi { arm64_structs, ..abi.clone() });
         }
     }
     Ok(())

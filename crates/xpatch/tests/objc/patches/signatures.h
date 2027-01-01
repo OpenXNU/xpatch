@@ -5,6 +5,8 @@
 struct pair { long a; double b; };
 struct rect { double x, y, width, height; };
 struct big { long v[5]; };
+struct exact { struct { long double value; } first; long second; };
+struct nothing {};
 
 void note(long value);
 double half(long x);
