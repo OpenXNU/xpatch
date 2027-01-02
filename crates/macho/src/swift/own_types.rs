@@ -8,7 +8,7 @@ use super::{DISPATCH_SUFFIX, MANGLED_PREFIX};
 use crate::fixups::Fixup;
 use crate::parse::Image;
 use arm64::{PhysReg, RegSet};
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 const DESCRIPTOR: &str = "Mn";
@@ -37,8 +37,6 @@ const SIZE: u64 = 64;
 const FLAGS: u64 = 80;
 const UNUSED_VALUES: u64 = 84;
 const ALIGN_MASK: u32 = 0xff;
-/// Types cannot contain each other endlessly, but damaged files can.
-const MAX_DEPTH: u32 = 32;
 
 #[derive(Default)]
 pub(super) struct OwnTypes<'a> {
@@ -51,7 +49,9 @@ pub(super) struct OwnTypes<'a> {
     can_change: Option<bool>,
     /// Types that can change, or cannot, although others in the library can.
     seen_changing: BTreeMap<String, bool>,
-    depth: Cell<u32>,
+    /// The types that were already read. One that is not complete yet has no layout: a type can
+    /// only contain itself behind a pointer, for example in an array.
+    known: RefCell<BTreeMap<u64, Type>>,
 }
 
 impl<'a> OwnTypes<'a> {
@@ -74,9 +74,11 @@ impl<'a> OwnTypes<'a> {
             {
                 out.descriptors.insert(path, addr);
                 out.symbols.insert(addr, symbol);
+                out.known.take();
             }
         }
         out.can_change = out.find_can_change(image);
+        out.known.take();
         if out.can_change != Some(false) {
             for (name, &addr) in names() {
                 if let Some(text) = name[MANGLED_PREFIX.len()..].strip_suffix(GETTER)
@@ -88,6 +90,7 @@ impl<'a> OwnTypes<'a> {
                     let is_known = inputs.contains(SELF) || !(inputs & ARGS).is_empty();
                     if is_known || out.has_field(&owner, &property) {
                         out.seen_changing.insert(owner, inputs.contains(SELF));
+                        out.known.take();
                     }
                 }
             }
@@ -158,6 +161,9 @@ impl<'a> OwnTypes<'a> {
 
     /// The type with this descriptor.
     pub fn at(&self, descriptor: u64) -> Option<Type> {
+        if let Some(ty) = self.known.borrow().get(&descriptor) {
+            return Some(ty.clone());
+        }
         let flags = self.word(descriptor)?;
         let kind = match flags & KIND {
             PROTOCOL => Kind::Protocol,
@@ -167,14 +173,14 @@ impl<'a> OwnTypes<'a> {
         };
         let path = self.descriptors.iter().find(|&(_, &addr)| addr == descriptor);
         let path = path.map(|(path, _)| path.clone());
-        let mut ty = Type::nominal(kind);
-        if matches!(ty.kind, Kind::Value) && self.depth.get() < MAX_DEPTH {
-            self.depth.update(|depth| depth + 1);
-            ty = Type::value(self.layout(descriptor, flags, path.as_deref()));
+        let mut ty = Type::nominal(kind).named(path.clone());
+        self.known.borrow_mut().insert(descriptor, ty.clone());
+        if matches!(ty.kind, Kind::Value) {
+            ty = Type::value(self.layout(descriptor, flags, path.as_deref())).named(path);
             ty.is_maybe_generic = flags & IS_GENERIC != 0;
-            self.depth.update(|depth| depth - 1);
+            self.known.borrow_mut().insert(descriptor, ty.clone());
         }
-        Some(ty.named(path))
+        Some(ty)
     }
 
     fn layout(&self, descriptor: u64, flags: u32, path: Option<&str>) -> Option<Layout> {
