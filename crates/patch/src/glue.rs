@@ -14,7 +14,7 @@ use crate::variadic::{
 use arm64::PhysReg;
 use core::fmt::Write as _;
 use macho::{LazyLibrary, Send};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const CPU_STRUCT: &str = "\
 struct xpatch_cpu {
@@ -126,6 +126,22 @@ struct Bridge<'a> {
 }
 
 fn emit_exports(out: &mut String, req: &GlueRequest<'_>) {
+    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
+    for export in req.exports {
+        *uses.entry(&export.function).or_default() += 1;
+    }
+    let is_shared =
+        |function: &str| uses[function] > 1 && !req.abis.funcs[function].declaration.variadic;
+    for &function in uses.keys().filter(|function| is_shared(function)) {
+        let bridge = Bridge {
+            function,
+            qualifiers: "static __attribute__((noinline))",
+            name: &shared_bridge(function),
+            target: "translated",
+            abi: &req.abis.funcs[function],
+        };
+        emit_to_translated(out, &bridge, Some("void (*translated)(struct xpatch_cpu *)"));
+    }
     for Export { symbol, function, visible } in req.exports {
         let translated = translated_symbol(symbol);
         let _ = writeln!(out, "void {translated}(struct xpatch_cpu *cpu);");
@@ -137,8 +153,32 @@ fn emit_exports(out: &mut String, req: &GlueRequest<'_>) {
             target: &translated,
             abi: &req.abis.funcs[function],
         };
-        emit_to_translated(out, &bridge);
+        if is_shared(function) {
+            emit_shared_call(out, &bridge);
+        } else {
+            emit_to_translated(out, &bridge, None);
+        }
     }
+}
+
+/// The bridge that all exports with the types of this function use.
+fn shared_bridge(function: &str) -> String {
+    format!("xp_shared_{function}")
+}
+
+fn emit_shared_call(out: &mut String, bridge: &Bridge<'_>) {
+    let Bridge { function, qualifiers, name, target, abi } = *bridge;
+    let count = abi.layout.params.len();
+    let params: Vec<String> =
+        (0..count).map(|i| format!("{} a{i}", param_type(function, i))).collect();
+    let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+    let args: String = (0..count).map(|i| format!("a{i}, ")).collect();
+    let _ = writeln!(
+        out,
+        "{qualifiers} {} {name}({params}) {{\n\treturn {}({args}{target});\n}}",
+        return_type(function),
+        shared_bridge(function)
+    );
 }
 
 fn emit_function_types(out: &mut String, req: &GlueRequest<'_>) {
@@ -159,15 +199,16 @@ fn emit_function_types(out: &mut String, req: &GlueRequest<'_>) {
             target: "__xpatch_cpu_functions[entry]",
             ..call
         };
-        emit_to_translated(out, &enter);
+        emit_to_translated(out, &enter, None);
     }
 }
 
-fn emit_to_translated(out: &mut String, bridge: &Bridge<'_>) {
+fn emit_to_translated(out: &mut String, bridge: &Bridge<'_>, last_param: Option<&str>) {
     let Bridge { function, qualifiers, name, target, abi } = *bridge;
     let ret = return_type(function);
     let mut params: Vec<String> =
         (0..abi.layout.params.len()).map(|i| format!("{} a{i}", param_type(function, i))).collect();
+    params.extend(last_param.map(str::to_string));
     if abi.declaration.variadic {
         params.push("...".to_string());
     }
