@@ -7,6 +7,7 @@ use crate::fixups::{self, Fixup};
 use crate::init;
 use crate::lazy::LazyLibrary;
 use crate::linkage::{FileKind, Linkage};
+use crate::memory::Places;
 use crate::objc::ObjC;
 use crate::shared_types::SharedType;
 use crate::swift::{self, Swift};
@@ -81,6 +82,8 @@ impl Section {
 pub struct Image {
     pub segments: Vec<Segment>,
     pub sections: Vec<Section>,
+    pub(crate) segment_places: Places,
+    pub(crate) section_places: Places,
     pub text_addr: u64,
     pub text_size: u64,
     pub functions: Vec<u64>,
@@ -324,6 +327,8 @@ impl Contents<'_> {
             initializers,
             exceptions: self.exceptions,
             lost_pointers: self.lost_pointers,
+            segment_places: Places::new(cmds.segments.iter().map(|s| (s.vmaddr, s.vmsize))),
+            section_places: Places::new(cmds.sections.iter().map(|s| (s.addr, s.size))),
             segments: cmds.segments,
             sections: cmds.sections,
             text_addr: text.0,
