@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-elsa.workspace = true
+memmap2.workspace = true
 rayon.workspace = true
 arm64 = { path = "../arm64" }
 object.workspace = true

@@ -1,8 +1,9 @@
 use super::exports::Library;
 use super::method_types::MethodTypes;
-use super::shared_file::SharedFile;
+use super::shared_file::open_shared;
 use crate::parse::MachoError;
 use core::ops::Range;
+use memmap2::Mmap;
 use object::LittleEndian as LE;
 use object::macho::{
     DYLD_CACHE_SLIDE_V5_PAGE_ATTR_NO_REBASE, DyldCacheHeader, DyldCacheMappingAndSlideInfo,
@@ -41,7 +42,7 @@ pub struct Cache {
 
 #[derive(Default)]
 pub(super) struct Contents {
-    files: Vec<SharedFile>,
+    files: Vec<Mmap>,
     mappings: Vec<Mapping>,
 }
 
@@ -60,9 +61,8 @@ struct Slide {
     starts: Vec<u16>,
 }
 
-fn open(path: &Path) -> Result<SharedFile, MachoError> {
-    SharedFile::open(path)
-        .map_err(|error| MachoError::invalid(format!("{}: {error}", path.display())))
+fn open(path: &Path) -> Result<Mmap, MachoError> {
+    open_shared(path).map_err(|error| MachoError::invalid(format!("{}: {error}", path.display())))
 }
 
 fn read_slide<'a, R: ReadRef<'a>>(
@@ -103,8 +103,8 @@ impl Contents {
             return Err(MachoError::invalid(format!("{addr:#x} (+{len}) leaves its mapping")));
         }
         let offset = mapping.offset + (addr - mapping.addrs.start);
-        let bytes = self.files[mapping.part].copy(offset, len);
-        bytes.map_err(|_| MachoError::invalid("cannot read the shared cache"))
+        let bytes = (&*self.files[mapping.part]).read_bytes_at(offset, len);
+        bytes.map(<[u8]>::to_vec).map_err(|()| MachoError::invalid("the shared cache is too short"))
     }
 
     /// A string with the zero at its end. `object` only reads strings of a few kilobytes, and the
@@ -135,14 +135,14 @@ impl Cache {
     /// Opens the first file, the others have to be next to it.
     pub fn open(path: &Path) -> Result<Self, MachoError> {
         let main = open(path)?;
-        let header = DyldCacheHeader::<LE>::parse(&main)?;
+        let header = DyldCacheHeader::<LE>::parse(&*main)?;
         header.parse_magic()?;
         let mut images = BTreeMap::new();
-        for image in header.images(LE, &main)? {
-            let name = String::from_utf8_lossy(image.path(LE, &main)?).into_owned();
+        for image in header.images(LE, &*main)? {
+            let name = String::from_utf8_lossy(image.path(LE, &*main)?).into_owned();
             images.insert(name, image.address.get(LE));
         }
-        let Some(DyldSubCacheSlice::V2(others)) = header.subcaches(LE, &main)? else {
+        let Some(DyldSubCacheSlice::V2(others)) = header.subcaches(LE, &*main)? else {
             return Err(MachoError::invalid("shared caches of this version are not supported"));
         };
         let mut paths = Vec::new();
@@ -180,9 +180,9 @@ impl Cache {
         Ok(cache)
     }
 
-    fn add_part(&mut self, data: SharedFile) -> Result<(), MachoError> {
-        let header = DyldCacheHeader::<LE>::parse(&data)?;
-        let mappings: &[DyldCacheMappingAndSlideInfo<LE>] = (&data)
+    fn add_part(&mut self, data: Mmap) -> Result<(), MachoError> {
+        let header = DyldCacheHeader::<LE>::parse(&*data)?;
+        let mappings: &[DyldCacheMappingAndSlideInfo<LE>] = (&*data)
             .read_slice_at(
                 header.mapping_with_slide_offset.get(LE).into(),
                 header.mapping_with_slide_count.get(LE) as usize,
@@ -195,7 +195,7 @@ impl Cache {
                 offset: mapping.file_offset.get(LE),
                 part: self.contents.files.len(),
                 is_code: mapping.init_prot.get(LE).0 & object::macho::VM_PROT_EXECUTE.0 != 0,
-                slide: read_slide(&data, mapping)?,
+                slide: read_slide(&*data, mapping)?,
             });
         }
         self.contents.files.push(data);
@@ -221,7 +221,7 @@ impl Cache {
     }
 
     /// The file with this address, whose offsets the load commands of a library use.
-    pub(super) fn part(&self, addr: u64) -> Result<&SharedFile, MachoError> {
+    pub(super) fn part(&self, addr: u64) -> Result<&[u8], MachoError> {
         Ok(&self.contents.files[self.contents.mapping(addr)?.part])
     }
 
