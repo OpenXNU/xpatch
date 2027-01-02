@@ -16,6 +16,8 @@ impl fmt::Display for Label {
 #[derive(Default)]
 pub struct IrBuilder {
     buf: String,
+    /// Only what is known besides the text is needed.
+    has_no_text: bool,
     next_id: u32,
     pub unwind_to: Option<String>,
     /// The function uses the rounding mode or the exception flags.
@@ -38,6 +40,12 @@ impl IrBuilder {
         Self::default()
     }
 
+    /// Writing the text takes most of the time, so this one does not.
+    #[must_use]
+    pub fn without_text() -> Self {
+        Self { has_no_text: true, ..Self::default() }
+    }
+
     #[must_use]
     pub fn finish(self) -> String {
         self.buf
@@ -54,9 +62,14 @@ impl IrBuilder {
         Val::Temp(id)
     }
 
+    fn write(&mut self, text: fmt::Arguments<'_>) {
+        if !self.has_no_text {
+            let _ = self.buf.write_fmt(text);
+        }
+    }
+
     pub fn raw_line(&mut self, line: &str) {
-        self.buf.push_str(line);
-        self.buf.push('\n');
+        self.write(format_args!("{line}\n"));
     }
 
     /// The length of the text so far.
@@ -70,30 +83,30 @@ impl IrBuilder {
 
     pub fn label(&mut self, name: impl fmt::Display) {
         self.start_block();
-        let _ = writeln!(self.buf, "{name}:");
+        self.write(format_args!("{name}:\n"));
     }
 
     pub fn emit_val(&mut self, rhs: fmt::Arguments<'_>) -> Val {
         let v = self.fresh();
-        let _ = writeln!(self.buf, "  {v} = {rhs}");
+        self.write(format_args!("  {v} = {rhs}\n"));
         v
     }
 
     pub fn emit_void(&mut self, stmt: fmt::Arguments<'_>) {
-        let _ = writeln!(self.buf, "  {stmt}");
+        self.write(format_args!("  {stmt}\n"));
     }
 
     pub fn call(&mut self, callee: fmt::Arguments<'_>) -> Val {
         self.prepare_unwind();
         let v = self.fresh();
-        let _ = write!(self.buf, "  {v} = ");
+        self.write(format_args!("  {v} = "));
         self.write_call(callee);
         v
     }
 
     pub fn call_void(&mut self, callee: fmt::Arguments<'_>) {
         self.prepare_unwind();
-        self.buf.push_str("  ");
+        self.write(format_args!("  "));
         self.write_call(callee);
     }
 
@@ -108,12 +121,11 @@ impl IrBuilder {
             let Val::Temp(next) = self.fresh() else {
                 return;
             };
-            let _ = writeln!(
-                self.buf,
-                "invoke {callee}\n    to label %next_{next} unwind label %{unwind}\nnext_{next}:"
-            );
+            self.write(format_args!(
+                "invoke {callee}\n    to label %next_{next} unwind label %{unwind}\nnext_{next}:\n"
+            ));
         } else {
-            let _ = writeln!(self.buf, "call {callee}");
+            self.write(format_args!("call {callee}\n"));
         }
     }
 

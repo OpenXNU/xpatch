@@ -166,7 +166,7 @@ pub fn lift(insn: Insn, env: &mut LiftEnv, res: &mut dyn Resolver) -> Result<(),
 
 #[must_use]
 pub fn probe(addr: u64, insn: Insn) -> Effects {
-    let mut env = LiftEnv::new(IrBuilder::new());
+    let mut env = LiftEnv::new(IrBuilder::without_text());
     env.addr = addr;
     let mut res = ProbeResolver { branch: BranchKind::Fallthrough };
     let _ = lift(insn, &mut env, &mut res);
