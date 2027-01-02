@@ -206,7 +206,11 @@ fn library_stub(image: &Image, library: &LinkedLibrary) -> String {
     let reexports = image.reexports.iter();
     let reexports =
         reexports.filter(|reexport| image.linkage.library(reexport.library) == Some(library));
-    symbols.extend(reexports.map(|reexport| reexport.original.as_str()));
+    let reexports: Vec<_> = reexports.collect();
+    let shared = reexports.iter().filter(|reexport| reexport.is_shared && reexport.is_renamed());
+    let shared: Vec<String> = shared.map(|reexport| shared_symbol(&reexport.original)).collect();
+    symbols.extend(reexports.iter().map(|reexport| reexport.original.as_str()));
+    symbols.extend(shared.iter().map(String::as_str));
     let list = |names: &BTreeSet<&str>| {
         names.iter().map(|name| format!("'_{name}'")).collect::<Vec<_>>().join(", ")
     };
