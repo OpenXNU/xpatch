@@ -207,7 +207,7 @@ fn compile(
     let opts = &BuildOpts { lto, ..opts.clone() };
     let no_lto = &BuildOpts { lto: Lto::Off, ..opts.clone() };
 
-    let split;
+    let (entry_assembly, split);
     let mut jobs = Vec::new();
     for (name, text, opts) in [
         ("glue", glue.as_str(), opts),
@@ -222,12 +222,13 @@ fn compile(
     }
     if is_split {
         // The data and the entries have relative pointers to each other.
-        let entries = toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
+        entry_assembly = toolchain::assembly_ir(compiler, &compiler.tmp.join("entries.c"))?;
+        let entries = entry_assembly.as_str();
         split = Parts::new(&ir, functions, parts);
         let split = &split;
         for i in 0..split.count() {
-            let (is_data, entries) = (i == 0, entries.clone());
-            let text = move || Ok(split.text(i)? + if is_data { &entries } else { "" });
+            let is_data = i == 0;
+            let text = move || Ok(split.text(i)? + if is_data { entries } else { "" });
             let opts = if is_data { no_lto } else { opts };
             let object = format!("lifted_{i}.o");
             jobs.push(toolchain::compile_ir(compiler, Box::new(text), &object, opts));
