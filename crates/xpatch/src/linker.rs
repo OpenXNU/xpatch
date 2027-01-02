@@ -16,11 +16,12 @@ use std::process::Command;
 const RUNTIME_SYMBOLS: [&str; 2] = ["_mach_absolute_time", "__tlv_bootstrap"];
 /// Sections with constants that compilers and linkers create. Programs look up all others by their
 /// names, for example the one with an Info.plist.
-const GENERATED_SECTIONS: [&str; 15] = [
+const GENERATED_SECTIONS: [&str; 16] = [
     "__const",
     "__cstring",
     "__dof_",
     "__eh_frame",
+    "__fips_hmacs",
     "__gcc_except_tab",
     "__init_offsets",
     "__lazy_helpers",

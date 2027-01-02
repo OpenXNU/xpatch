@@ -42,6 +42,8 @@ const OPAQUE_TYPE_SUFFIX: &str = "MQ";
 const PROPERTY_SUFFIX: &str = "MV";
 const REPLACEABLE_SUFFIX: &str = "FTx";
 const OBJC_PREFIX: &str = "__objc_";
+/// The builder of a shared cache stores the hash of the code of libcorecrypto here.
+const CODE_HASH: &str = "__fips_hmacs";
 const SEG_TEXT: &str = "__TEXT";
 pub const MANGLED_PREFIX: &str = "$s";
 /// The end of the types of async functions in their names.
@@ -187,11 +189,13 @@ fn is_swift(section: &Section) -> bool {
 }
 
 impl Image {
-    /// Sections that the runtime of Objective-C or Swift looks for.
+    /// Sections that the runtime of Objective-C or Swift looks for, and the hash that is changed
+    /// after linking.
     pub fn runtime_sections(&self, segment: &str) -> impl Iterator<Item = &Section> {
         self.sections.iter().filter(move |section| {
             let is_objc = section.sectname.starts_with(OBJC_PREFIX) && segment != SEG_TEXT;
-            section.segname == segment && (is_objc || is_swift(section))
+            let is_named = is_objc || is_swift(section) || section.sectname == CODE_HASH;
+            section.segname == segment && is_named
         })
     }
 
