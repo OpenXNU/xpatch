@@ -17,6 +17,7 @@ const ENVIRONMENT_ALIGN: u64 = 4;
 const LEVELS_BITS: u32 = 12;
 const LEVELS: u32 = (1 << LEVELS_BITS) - 1;
 const COUNT_BYTES: u64 = 2;
+const REQUIREMENT_FLAGS: u32 = 0x1ff;
 /// Real code has much less.
 const MAX_LEVELS: u64 = 16;
 const MAX_PARAMS: u16 = 255;
@@ -75,11 +76,23 @@ impl Metadata<'_> {
         let levels = u64::from(flags & LEVELS);
         let requirements = start + WORD + levels * COUNT_BYTES + params;
         let requirements = requirements.next_multiple_of(WORD);
-        let mut at = self.read_requirements(requirements, flags >> LEVELS_BITS)?;
+        let mut at = requirements;
+        // Swift also counts some that it does not store.
+        for _ in 0..flags >> LEVELS_BITS {
+            if !self.is_requirement(at) {
+                break;
+            }
+            at = self.read_requirements(at, 1)?;
+        }
         while self.is_inverted_requirement(at)? {
             at = self.read_requirements(at, 1)?;
         }
         Ok(at)
+    }
+
+    /// The names after the requirements have more bits.
+    fn is_requirement(&self, at: u64) -> bool {
+        self.refs.word(at).is_ok_and(|flags| flags & !REQUIREMENT_FLAGS == 0)
     }
 
     /// Swift does not always count the ones for `~Copyable` and `~Escapable`. As a reference in a

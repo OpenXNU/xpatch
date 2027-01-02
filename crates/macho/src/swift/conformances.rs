@@ -19,6 +19,7 @@ const SHAPE_HAS_GENERICS: u32 = 1 << 8;
 const SHAPE_HAS_TYPE: u32 = 1 << 9;
 const SHAPE_HAS_WITNESSES: u32 = 1 << 10;
 const SHAPE_HAS_IMPLICIT_PARAMS: u32 = 1 << 11;
+const SHAPE_HAS_IMPLICIT_GENERIC_PARAMS: u32 = 1 << 12;
 
 impl Metadata<'_> {
     pub(super) fn read_conformance(&mut self, start: u64) -> Result<(), MachoError> {
@@ -88,9 +89,10 @@ impl Metadata<'_> {
             self.refs.indirectable(at)?;
             at += WORD;
         }
-        let implicit = flags & SHAPE_HAS_IMPLICIT_PARAMS != 0;
-        let bytes = if implicit { generics.0 } else { params + generics.0 };
-        at = (at + bytes).next_multiple_of(WORD);
+        let params = if flags & SHAPE_HAS_IMPLICIT_PARAMS != 0 { 0 } else { params };
+        let is_implicit = flags & SHAPE_HAS_IMPLICIT_GENERIC_PARAMS != 0;
+        let generic_params = if is_implicit { 0 } else { generics.0 };
+        at = (at + params + generic_params).next_multiple_of(WORD);
         self.read_requirements(at, u32::from(requirements) + u32::from(generics.1))?;
         Ok(())
     }
