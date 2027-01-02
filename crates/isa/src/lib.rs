@@ -16,7 +16,7 @@ pub mod simd;
 pub mod system;
 pub mod tagging;
 
-use arm64::DecodeError;
+use arm64::{DecodeError, PhysReg, Reg};
 use ir::{IrBuilder, Label, LiftEnv, LiftError, Resolver, Val};
 
 pub use case::{CaseKind, TestCase, VarField};
@@ -73,7 +73,35 @@ pub fn decode_function(words: &[(u64, u32)]) -> Vec<Result<Insn, DecodeError>> {
             }
         }
     }
+    use_link_register(words, &mut insns);
     insns
+}
+
+/// Functions written in assembly can keep the return address in another register while they call
+/// functions that do not change it.
+fn use_link_register(words: &[(u64, u32)], insns: &mut [Result<Insn, DecodeError>]) {
+    const SAVE_LINK_REGISTER: u32 = 0xaa1e_03e0;
+    for i in 0..insns.len() {
+        let Ok(Insn::Branch(branch::Branch::Ret { rn })) = insns[i] else {
+            continue;
+        };
+        if rn == Reg::LR {
+            continue;
+        }
+        let save = SAVE_LINK_REGISTER | u32::from(rn.index());
+        let is_changed = |(insn, &(addr, word)): (&Result<Insn, DecodeError>, &(u64, u32))| {
+            let writes =
+                |insn: &Insn| probe(addr, *insn).trace.writes.contains(PhysReg::Gp(rn.index()));
+            word != save && insn.as_ref().is_ok_and(writes)
+        };
+        let is_saved = words.iter().any(|&(_, word)| word == save);
+        let (addr, word) = words[i];
+        insns[i] = if is_saved && !insns.iter().zip(words).any(is_changed) {
+            Ok(Insn::Branch(branch::Branch::Ret { rn: Reg::LR }))
+        } else {
+            Err(DecodeError::new(addr, word, "return to an address in another register"))
+        };
+    }
 }
 
 pub fn decode(addr: u64, word: u32) -> Result<Insn, DecodeError> {
@@ -210,4 +238,28 @@ pub fn all_cases() -> Vec<&'static TestCase> {
         tagging::cases::CASES,
     ];
     groups.iter().flat_map(|g| g.iter()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use branch::Branch;
+
+    const SAVE: u32 = 0xaa1e_03ef;
+    const CALL: u32 = 0x9400_0010;
+    const CHANGE: u32 = 0xd280_000f;
+    const RETURN: u32 = 0xd65f_01e0;
+
+    fn last(words: [u32; 3]) -> Option<Insn> {
+        let words: Vec<_> = (0x1000..).step_by(4).zip(words).collect();
+        decode_function(&words).pop()?.ok()
+    }
+
+    #[test]
+    fn return_address_can_be_kept_in_another_register() {
+        let ret = Insn::Branch(Branch::Ret { rn: Reg::LR });
+        assert_eq!(last([SAVE, CALL, RETURN]), Some(ret));
+        assert_eq!(last([SAVE, CHANGE, RETURN]), None);
+        assert_eq!(last([CALL, CALL, RETURN]), None);
+    }
 }
