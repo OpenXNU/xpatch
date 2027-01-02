@@ -100,6 +100,8 @@ pub(super) struct Outside {
     pub jumps: BTreeMap<u64, Goal>,
     pub addresses: BTreeSet<u64>,
     pub called: BTreeSet<u64>,
+    /// Targets in other sections to which a function jumps instead of calling them.
+    jumped: BTreeSet<u64>,
     /// Functions for lazily loaded libraries return the page of a pointer. The key is their end.
     pub pages: BTreeMap<u64, (usize, u64)>,
 }
@@ -181,6 +183,7 @@ impl Cache {
         out: &mut Outside,
     ) -> Result<(), MachoError> {
         let mut registers = [None; REGISTERS];
+        let section = start..start + code.len() as u64;
         for (addr, insn) in words(code, start) {
             match step(insn, addr) {
                 Step::Page { to, addr } => registers[to] = Some(addr),
@@ -206,6 +209,9 @@ impl Cache {
                         registers[to] = Some(page);
                     }
                 }
+                Step::Jump { target, .. } if !section.contains(&target) => {
+                    out.jumped.insert(target);
+                }
                 Step::Changes(to) => registers[to] = None,
                 _ => {}
             }
@@ -225,7 +231,8 @@ impl Outside {
             sections.iter().any(|section| section.addr == addr)
                 || words(&bytes, before).all(|(addr, insn)| ends_code(insn, addr))
         };
-        in_lazy_sections(sections, &self.called).filter(starts_function).collect()
+        let used = &self.called | &self.jumped;
+        in_lazy_sections(sections, &used).filter(starts_function).collect()
     }
 
     /// Assembly code can call functions that the library does not list, and data can point to them.
