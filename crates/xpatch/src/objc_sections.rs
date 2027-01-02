@@ -1,9 +1,10 @@
+use crate::split_info;
 use anyhow::{Context, Result, bail, ensure};
 use lift::IMAGE_SECTION;
 use macho::Image;
 use object::macho::{
-    LC_CODE_SIGNATURE, LC_SEGMENT_64, LC_SYMTAB, LinkeditDataCommand, LoadCommand, MachHeader64,
-    N_SECT, Nlist64, Section64, SegmentCommand64, SymtabCommand,
+    LC_CODE_SIGNATURE, LC_SEGMENT_64, LC_SEGMENT_SPLIT_INFO, LC_SYMTAB, LinkeditDataCommand,
+    LoadCommand, MachHeader64, N_SECT, Nlist64, Section64, SegmentCommand64, SymtabCommand,
 };
 use object::pod::{bytes_of, from_bytes, from_bytes_mut, slice_from_bytes, slice_from_bytes_mut};
 use object::read::macho::{Nlist as _, Section as _};
@@ -30,6 +31,7 @@ pub fn restore(file: &mut [u8], image: &Image) -> Result<()> {
         match command.cmd.get(LE) {
             LC_SYMTAB => new.symtab = Some(*view(file, at)?),
             LC_CODE_SIGNATURE => new.signature = Some(*view(file, at)?),
+            LC_SEGMENT_SPLIT_INFO => new.split_info = Some(*view(file, at)?),
             _ => {}
         }
         if command.cmd.get(LE) == LC_SEGMENT_64 {
@@ -48,6 +50,9 @@ pub fn restore(file: &mut [u8], image: &Image) -> Result<()> {
     if let Some(symtab) = new.symtab {
         renumber_symbols(file, &symtab, &new.numbers)?;
     }
+    if let Some(split_info) = new.split_info {
+        split_info::renumber_sections(file, &split_info, &new.numbers)?;
+    }
     if let Some(signature) = new.signature {
         update_signature(file, signature.dataoff.get(LE) as usize)?;
     }
@@ -63,6 +68,7 @@ struct Commands {
     section_count: usize,
     symtab: Option<SymtabCommand<LE>>,
     signature: Option<LinkeditDataCommand<LE>>,
+    split_info: Option<LinkeditDataCommand<LE>>,
 }
 
 impl Commands {
