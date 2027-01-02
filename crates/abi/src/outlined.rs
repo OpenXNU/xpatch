@@ -121,7 +121,8 @@ fn straight_code(f: &DecodedFn) -> Option<Vec<Insn>> {
     let index = f.index();
     let effects = f.effects();
     let (mut i, mut out) = (0, Vec::new());
-    while out.len() <= f.insns.len() {
+    // Every instruction runs once, unless the code is a loop.
+    for _ in &f.insns {
         let &(_, insn) = f.insns.get(i)?;
         i += 1;
         match effects[i - 1].branch {
@@ -203,4 +204,27 @@ fn breaks_calling_convention(code: &[Insn], convention: Convention) -> bool {
     }
     let returns = !matches!(code.last(), Some(Insn::Branch(Branch::Trap)));
     returns && (sp != 0 || unread_flags || !(changed - RegSet::from(Reg::LR)).is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Surroundings;
+
+    fn function(words: &[u32]) -> DecodedFn {
+        let words: Vec<_> = (0x1000..).step_by(4).zip(words.iter().copied()).collect();
+        let insns = isa::decode_function(&words).into_iter().map(Result::unwrap);
+        let insns = words.iter().map(|&(addr, _)| addr).zip(insns).collect();
+        let around = Surroundings { section: 0x1000..0x2000, next: None, shared: Vec::new() };
+        DecodedFn::new(0x1000, insns, None, around)
+    }
+
+    #[test]
+    fn endless_loops_are_not_straight_code() {
+        const NOP: u32 = 0xd503_201f;
+        const JUMP_TO_ITSELF: u32 = 0x1400_0000;
+        const RETURN: u32 = 0xd65f_03c0;
+        assert!(straight_code(&function(&[NOP, JUMP_TO_ITSELF])).is_none());
+        assert_eq!(straight_code(&function(&[NOP, RETURN])).unwrap().len(), 2);
+    }
 }
