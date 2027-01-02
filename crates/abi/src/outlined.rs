@@ -203,8 +203,10 @@ fn breaks_calling_convention(code: &[Insn], convention: Convention) -> bool {
             }
         }
     }
+    // Moved code never sets up a frame pointer, so a comparison is left over there.
+    let returns_flags = unread_flags && !has_frame;
     let returns = !matches!(code.last(), Some(Insn::Branch(Branch::Trap)));
-    returns && (sp != 0 || unread_flags || !(changed - RegSet::from(Reg::LR)).is_empty())
+    returns && (sp != 0 || returns_flags || !(changed - RegSet::from(Reg::LR)).is_empty())
 }
 
 #[cfg(test)]
