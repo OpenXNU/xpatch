@@ -1,40 +1,53 @@
 //! Finds the registers that hold arguments and results, by following them through all functions.
+use crate::flow::{Callee, Flow, Input, Library, Output};
 use crate::function::DecodedFn;
 use crate::liveness::{FnInfo, Outside, SWIFT_ERROR};
 use arm64::RegSet;
+use isa::Insn;
 use isa::branch::Branch;
-use isa::{BranchKind, Effects, Insn};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The frame pointer and return address of the caller.
 const LINKS: RegSet = RegSet::gp(29..=30);
 
+/// What is known about a function so far.
+struct Registers {
+    live_in: RegSet,
+    live_out: RegSet,
+    no_results: RegSet,
+    undefined: RegSet,
+    links: RegSet,
+}
+
 /// The functions whose registers have to be found again, because something changed that they use.
 struct Waiting {
-    functions: BTreeSet<u64>,
+    functions: Vec<bool>,
     /// The functions that call or jump to each one.
-    users: BTreeMap<u64, Vec<u64>>,
+    users: Vec<Vec<usize>>,
 }
 
 impl Waiting {
-    fn all(funcs: &BTreeMap<u64, DecodedFn>) -> Self {
-        let mut users: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-        for (&start, f) in funcs {
+    fn all(funcs: &BTreeMap<u64, DecodedFn>, starts: &[u64]) -> Self {
+        let mut users = vec![Vec::new(); starts.len()];
+        for (user, f) in funcs.values().enumerate() {
             for (_, insn) in &f.insns {
                 if let Insn::Branch(Branch::Call { target } | Branch::Uncond { target }) = insn
-                    && funcs.contains_key(target)
+                    && let Ok(target) = starts.binary_search(target)
                 {
-                    users.entry(*target).or_default().push(start);
+                    users[target].push(user);
                 }
             }
         }
-        users.values_mut().for_each(Vec::dedup);
-        Self { functions: funcs.keys().copied().collect(), users }
+        users.iter_mut().for_each(Vec::dedup);
+        Self { functions: vec![true; starts.len()], users }
     }
 
-    fn changed(&mut self, start: u64) {
-        self.functions.insert(start);
-        self.functions.extend(self.users.get(&start).into_iter().flatten());
+    fn changed(&mut self, function: usize) {
+        self.functions[function] = true;
+        for &user in &self.users[function] {
+            self.functions[user] = true;
+        }
     }
 }
 
@@ -44,155 +57,111 @@ pub(crate) fn iterate_liveness(
     noreturn: &BTreeSet<u64>,
     info: &mut BTreeMap<u64, FnInfo>,
 ) {
-    let mut waiting = Waiting::all(funcs);
-    while !waiting.functions.is_empty() {
-        let mut next = waiting.functions.first().copied();
-        while let Some(start) = next {
-            waiting.functions.remove(&start);
-            let entry_in = solve_function(&funcs[&start], outside, noreturn, info, &mut waiting);
-            if let Some(own) = info.get_mut(&start)
-                && own.live_in != entry_in
-            {
-                own.live_in = entry_in;
-                waiting.changed(start);
+    let starts: Vec<u64> = funcs.keys().copied().collect();
+    let library = Library { starts: &starts, outside, noreturn };
+    let flows: Vec<Flow> =
+        info.par_iter_mut().map(|(start, own)| Flow::new(&funcs[start], own, &library)).collect();
+    let registers = info.values().map(|own| Registers {
+        live_in: own.live_in,
+        live_out: own.live_out,
+        no_results: own.no_results,
+        undefined: own.undefined,
+        links: own.links,
+    });
+    let mut solver = Solver {
+        registers: registers.collect(),
+        waiting: Waiting::all(funcs, &starts),
+        clobbered: outside.convention.clobbered,
+    };
+    while solver.waiting.functions.contains(&true) {
+        for (function, flow) in flows.iter().enumerate() {
+            if !solver.waiting.functions[function] {
+                continue;
             }
-            next = waiting.functions.range(start + 1..).next().copied();
-        }
-    }
-}
-
-struct SolveCtx<'a> {
-    f: &'a DecodedFn,
-    idx_by_addr: &'a BTreeMap<u64, usize>,
-    outside: &'a Outside<'a>,
-    noreturn: &'a BTreeSet<u64>,
-}
-
-fn solve_function(
-    f: &DecodedFn,
-    outside: &Outside<'_>,
-    noreturn: &BTreeSet<u64>,
-    info: &mut BTreeMap<u64, FnInfo>,
-    waiting: &mut Waiting,
-) -> RegSet {
-    let n = f.insns.len();
-    if n == 0 {
-        return RegSet::EMPTY;
-    }
-    let idx_by_addr = f.index();
-    let ctx = SolveCtx { f, idx_by_addr: &idx_by_addr, outside, noreturn };
-    let clobbered = outside.convention.clobbered;
-    let restored = info[&f.start].restored;
-    let mut ins = vec![RegSet::EMPTY; n];
-    let mut outs = vec![RegSet::EMPTY; n];
-    let mut inner = true;
-    while inner {
-        inner = false;
-        for i in (0..n).rev() {
-            let eff = info[&f.start].effects[i];
-            let out_s = step_out(i, eff, &ins, &ctx, info, waiting);
-            let mut in_s = if matches!(eff.branch, BranchKind::CallIndirect { .. }) {
-                let is_kept = info[&f.start].calls.keeps_error.contains(&f.insns[i].0);
-                let clobbered = if is_kept { clobbered - SWIFT_ERROR } else { clobbered };
-                info[&f.start].possible_args[i] | eff.trace.reads | (out_s - clobbered)
-            } else {
-                step_in(eff, out_s, restored, outside, info, waiting)
-            };
-            if let Some(pad) = f.landing_pads.get(&f.insns[i].0)
-                && let Some(&j) = idx_by_addr.get(&pad.target)
-            {
-                in_s |= ins[j] - clobbered;
-            }
-            if out_s != outs[i] || in_s != ins[i] {
-                outs[i] = out_s;
-                ins[i] = in_s;
-                inner = true;
+            solver.waiting.functions[function] = false;
+            let live_in = solver.solve(function, flow);
+            if solver.registers[function].live_in != live_in {
+                solver.registers[function].live_in = live_in;
+                solver.waiting.changed(function);
             }
         }
     }
-    let entry_in = ins[0] - info[&f.start].undefined;
-    if let Some(own) = info.get_mut(&f.start) {
-        own.links |= ins[0] & LINKS;
+    for (own, found) in info.values_mut().zip(solver.registers) {
+        own.live_in = found.live_in;
+        own.live_out = found.live_out;
+        own.links = found.links;
     }
-    entry_in - LINKS
 }
 
-fn step_out(
-    i: usize,
-    eff: Effects,
-    ins: &[RegSet],
-    ctx: &SolveCtx<'_>,
-    info: &mut BTreeMap<u64, FnInfo>,
-    waiting: &mut Waiting,
-) -> RegSet {
-    let fall = ctx.f.next(i, eff.branch).map_or(RegSet::EMPTY, |j| ins[j]);
-    match eff.branch {
-        BranchKind::Trap | BranchKind::CallIndirect { returns: false } => RegSet::EMPTY,
-        BranchKind::Call(t) if ctx.noreturn.contains(&t) => RegSet::EMPTY,
-        BranchKind::Fallthrough | BranchKind::Call(_) | BranchKind::CallIndirect { .. } => fall,
-        BranchKind::JumpIndirect => match ctx.f.jump_tables.get(&ctx.f.insns[i].0) {
-            Some(targets) => targets
-                .iter()
-                .filter_map(|target| ctx.idx_by_addr.get(target))
-                .fold(RegSet::EMPTY, |all, &j| all | ins[j]),
-            None => {
-                let own = &info[&ctx.f.start];
-                let is_kept = own.calls.keeps_error.contains(&ctx.f.insns[i].0);
-                let kept = if is_kept { own.live_out & SWIFT_ERROR } else { RegSet::EMPTY };
-                own.possible_args[i] | kept
-            }
-        },
-        BranchKind::Ret => info[&ctx.f.start].live_out,
-        BranchKind::CondJump(t) => {
-            fall | ctx.idx_by_addr.get(&t).map_or(RegSet::EMPTY, |&j| ins[j])
-        }
-        BranchKind::Jump(t) => {
-            if let Some(&j) = ctx.idx_by_addr.get(&t) {
-                ins[j]
-            } else if let Some(nat) = ctx.outside.natives.get(&t) {
-                nat.arg_regs | (info[&ctx.f.start].live_out - nat.clobbered)
-            } else if info.contains_key(&t) {
-                let all_results = info[&ctx.f.start].live_out;
-                let want = all_results - info[&t].no_results;
-                if let Some(callee) = info.get_mut(&t)
-                    && !want.is_subset(callee.live_out)
-                {
-                    callee.live_out |= want;
-                    waiting.changed(t);
+struct Solver {
+    registers: Vec<Registers>,
+    waiting: Waiting,
+    clobbered: RegSet,
+}
+
+impl Solver {
+    /// Returns the registers that the function needs from its caller.
+    fn solve(&mut self, function: usize, flow: &Flow) -> RegSet {
+        let count = flow.steps.len();
+        let mut before = vec![RegSet::EMPTY; count];
+        let mut after = vec![RegSet::EMPTY; count];
+        let mut is_changed = true;
+        while is_changed {
+            is_changed = false;
+            for (i, step) in flow.steps.iter().enumerate() {
+                let out = match step.output {
+                    Output::NextSteps => {
+                        step.next.iter().fold(RegSet::EMPTY, |all, &next| all | before[next])
+                    }
+                    Output::Caller => self.registers[function].live_out,
+                    Output::Jump(callee) => self.jump(function, callee),
+                    Output::PointerJump { args, keeps_error: false } => args,
+                    Output::PointerJump { args, keeps_error: true } => {
+                        args | (self.registers[function].live_out & SWIFT_ERROR)
+                    }
+                };
+                let mut needed = match step.input {
+                    Input::Registers { reads, writes } => reads | (out - writes),
+                    Input::Call(callee) => self.call(callee, out),
+                    Input::PointerCall { args, clobbered } => args | (out - clobbered),
+                };
+                if let Some(landing_pad) = step.landing_pad {
+                    needed |= before[landing_pad] - self.clobbered;
                 }
-                info[&t].live_in | (all_results - info[&t].live_out)
-            } else {
-                RegSet::ALL
+                is_changed |= out != after[i] || needed != before[i];
+                after[i] = out;
+                before[i] = needed;
             }
         }
+        let needed = before.last().copied().unwrap_or(RegSet::EMPTY);
+        let own = &mut self.registers[function];
+        own.links |= needed & LINKS;
+        needed - own.undefined - LINKS
     }
-}
 
-fn step_in(
-    eff: Effects,
-    out_s: RegSet,
-    restored: RegSet,
-    outside: &Outside<'_>,
-    info: &mut BTreeMap<u64, FnInfo>,
-    waiting: &mut Waiting,
-) -> RegSet {
-    if let BranchKind::Call(target) = eff.branch {
-        let clobbered = outside.convention.clobbered;
-        if let Some(nat) = outside.natives.get(&target) {
-            return nat.arg_regs | (out_s - nat.clobbered);
+    fn jump(&mut self, function: usize, callee: Callee) -> RegSet {
+        let results = self.registers[function].live_out;
+        match callee {
+            Callee::Native { args, clobbered } => args | (results - clobbered),
+            Callee::Own(callee) => self.call_own(callee, results, results),
+            Callee::Unknown => RegSet::ALL,
         }
-        if !info.contains_key(&target) {
-            return RegSet::ALL;
-        }
-        let needed = (out_s & clobbered) - info[&target].no_results;
-        if let Some(callee) = info.get_mut(&target)
-            && !needed.is_subset(callee.live_out)
-        {
-            callee.live_out |= needed;
-            waiting.changed(target);
-        }
-        return info[&target].live_in | (out_s - info[&target].live_out);
     }
-    let saved_for_caller = eff.trace.sp.spilled & restored;
-    ((eff.trace.reads - saved_for_caller) | (out_s - eff.trace.writes)) - RegSet::SP
+
+    fn call(&mut self, callee: Callee, used_after: RegSet) -> RegSet {
+        match callee {
+            Callee::Native { args, clobbered } => args | (used_after - clobbered),
+            Callee::Own(callee) => self.call_own(callee, used_after & self.clobbered, used_after),
+            Callee::Unknown => RegSet::ALL,
+        }
+    }
+
+    fn call_own(&mut self, callee: usize, results: RegSet, used_after: RegSet) -> RegSet {
+        let wanted = results - self.registers[callee].no_results;
+        if !wanted.is_subset(self.registers[callee].live_out) {
+            self.registers[callee].live_out |= wanted;
+            self.waiting.changed(callee);
+        }
+        self.registers[callee].live_in | (used_after - self.registers[callee].live_out)
+    }
 }

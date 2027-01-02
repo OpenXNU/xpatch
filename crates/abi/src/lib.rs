@@ -6,6 +6,7 @@ mod call_slots;
 mod code_refs;
 mod direct_calls;
 mod exits;
+mod flow;
 mod frame;
 mod frame_index;
 mod function;
