@@ -46,9 +46,15 @@ impl Commands<'_> {
     }
 
     pub fn functions<'d>(&self, data: impl ReadRef<'d>) -> Result<Vec<u64>, MachoError> {
-        let starts = self.func_starts;
-        let mut functions =
-            symbols::parse_function_starts(data, starts, self.text_base, &self.sections)?;
+        let mut functions = match (self.func_starts, &self.linkage.kind) {
+            (Some(starts), _) => {
+                symbols::parse_function_starts(data, starts, self.text_base, &self.sections)?
+            }
+            (None, FileKind::Program { main, .. }) => {
+                symbols::find_functions(data, &self.sections, self.text_base + main)?
+            }
+            _ => return Err(MachoError::invalid("missing LC_FUNCTION_STARTS")),
+        };
         functions.extend(selector_stubs(&self.sections));
         functions.sort_unstable();
         Ok(functions)

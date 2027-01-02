@@ -3,16 +3,21 @@ use crate::commands::SELECTOR_STUBS;
 use crate::fixups::symbol_name;
 use crate::parse::{MachoError, Section};
 use crate::swift::{self, MANGLED_PREFIX, WITNESS_SUFFIX};
-use object::LittleEndian;
 use object::ReadRef;
 use object::macho::{
     self, BindDylib, DyldInfoCommand, DysymtabCommand, LinkeditDataCommand, MachHeader64,
     S_ATTR_PURE_INSTRUCTIONS, SymtabCommand,
 };
 use object::read::macho::{ExportData, ExportsTrieIterator, Nlist as _};
+use object::{LittleEndian, U32};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const LAZY_SECTIONS: [&str; 3] = ["__lazy_helpers", "__delay_stubs", "__delay_helper"];
+
+/// `bl` with the distance in the other 26 bits.
+const CALL: u32 = 0x9400_0000;
+const CALL_MASK: u32 = 0xfc00_0000;
+const CALL_BITS: u32 = 6;
 
 pub(crate) fn is_made_by_linker(section: &str) -> bool {
     section == SELECTOR_STUBS || LAZY_SECTIONS.contains(&section)
@@ -20,13 +25,10 @@ pub(crate) fn is_made_by_linker(section: &str) -> bool {
 
 pub(crate) fn parse_function_starts<'a>(
     data: impl ReadRef<'a>,
-    cmd: Option<&LinkeditDataCommand<LittleEndian>>,
+    cmd: &LinkeditDataCommand<LittleEndian>,
     text_base: u64,
     sections: &[Section],
 ) -> Result<Vec<u64>, MachoError> {
-    let Some(cmd) = cmd else {
-        return Err(MachoError::invalid("missing LC_FUNCTION_STARTS"));
-    };
     let mut iter = cmd.function_starts(LittleEndian, data, text_base)?;
     let mut out = Vec::new();
     while let Some(addr) = iter.next()? {
@@ -38,6 +40,30 @@ pub(crate) fn parse_function_starts<'a>(
     out.sort_unstable();
     out.dedup();
     Ok(out)
+}
+
+/// The functions of a program without a list of them: its main function and all that are called.
+pub(crate) fn find_functions<'a>(
+    data: impl ReadRef<'a>,
+    sections: &[Section],
+    main: u64,
+) -> Result<Vec<u64>, MachoError> {
+    let mut found = BTreeSet::from([main]);
+    let code = || sections.iter().filter(|section| section.has_functions());
+    for section in code() {
+        let words = data
+            .read_slice_at::<U32<LittleEndian>>(section.offset.into(), section.size as usize / 4)
+            .map_err(|()| MachoError::invalid("the code is outside the file"))?;
+        for (addr, word) in (section.addr..).step_by(4).zip(words) {
+            let word = word.get(LittleEndian);
+            if word & CALL_MASK == CALL {
+                let words = (word << CALL_BITS).cast_signed() >> CALL_BITS;
+                found.insert(addr.wrapping_add_signed(i64::from(words) * 4));
+            }
+        }
+    }
+    found.retain(|addr| code().any(|s| (s.addr..s.addr + s.size).contains(addr)));
+    Ok(found.into_iter().collect())
 }
 
 pub(crate) fn exports_trie<'a>(
