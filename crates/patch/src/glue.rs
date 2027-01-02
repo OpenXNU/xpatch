@@ -347,7 +347,7 @@ fn emit_to_native(out: &mut String, bridge: &Bridge<'_>, more_params: &str, star
 
 /// A message to nil returns zeros on arm64, but `objc_msgSend_stret` leaves the result as it is.
 fn check_nil(abi: &NativeAbi, call: String, args: &[String], ty: &str) -> String {
-    if abi.send == Some(STRUCT_SEND) { format!("{} ? {call} : ({ty}){{0}}", args[0]) } else { call }
+    if abi.send == Some(STRUCT_SEND) { format!("{} ? {call} : ({ty}){{}}", args[0]) } else { call }
 }
 
 fn emit_param_from_cpu(out: &mut String, i: usize, param: &Param, ty: &str, kind: TypeKind) {
