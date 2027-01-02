@@ -261,7 +261,6 @@ fn lift_fix_conv_h16(
         return;
     }
     let a = env.read_vec(vn, fty);
-    let signed = op == ShiftImmOp::Fcvtzs;
     let sc = env.ir.cast(
         Cast::Bitcast,
         IrType::I64,
@@ -274,7 +273,7 @@ fn lift_fix_conv_h16(
         let x = env.ir.extract_lane(fty, a, i);
         let w = env.ir.cast(Cast::FpExt, IrType::F16, x, IrType::F64);
         let scaled = env.ir.binop(BinOp::Fmul, IrType::F64, w, sc);
-        let r32 = env.ir.fp_to_int(signed, None, IrType::F64, scaled, IrType::I32);
+        let r32 = env.ir.fp_to_int(true, None, IrType::F64, scaled, IrType::I32);
         let lt = env.ir.icmp(Icmp::Slt, IrType::I32, r32, lo);
         let gt = env.ir.icmp(Icmp::Sgt, IrType::I32, r32, hi);
         let c1 = env.ir.select(lt, IrType::I32, lo, r32);

@@ -66,6 +66,12 @@ pub const CASES: &[TestCase] = &[
     },
     TestCase { name: "fcvtzs_4s", words: &[0x4ea1_b820], kind: CaseKind::SimdInt, vary: VEC_TWO },
     TestCase {
+        name: "fcvtzu_fix_8h_saturates",
+        words: &[0x4f03_a701, 0x6f10_fc20],
+        kind: CaseKind::SimdInt,
+        vary: &[],
+    },
+    TestCase {
         name: "frintn_4s",
         words: &[0x4e21_8820],
         kind: CaseKind::SimdFloatArith,
