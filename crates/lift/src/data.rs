@@ -183,7 +183,9 @@ fn emit_segment(
 
 /// These are copies, because Mach-O has no weak symbols inside of other data.
 fn emit_shared_types(ir: &mut IrBuilder, image: &Image, values: &Values) -> Result<(), LiftError> {
-    for (&addr, SharedType { symbol, bytes }) in &image.shared_types {
+    let mut seen = BTreeSet::new();
+    let types = image.shared_types.iter().filter(|(_, ty)| seen.insert(&ty.symbol));
+    for (&addr, SharedType { symbol, bytes }) in types {
         let segment = image
             .segment_at(addr)
             .ok_or_else(|| LiftError::new(addr, "type outside the image segments"))?;
