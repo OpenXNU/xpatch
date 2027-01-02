@@ -31,6 +31,8 @@ const EXISTENTIAL_HEADER_BYTES: u64 = 8;
 pub(super) struct Library {
     exports: HashMap<String, Export>,
     linked: Vec<LinkedLibrary>,
+    /// Where its functions are. Constants can be next to them.
+    code: Vec<Range<u64>>,
     names: OnceLock<HashMap<u64, String>>,
 }
 
@@ -138,7 +140,9 @@ impl Cache {
             };
             exports.insert(name, export);
         }
+        let code = commands.sections.iter().filter(|section| section.has_functions());
         let library = Arc::new(Library {
+            code: code.map(|section| section.addr..section.addr + section.size).collect(),
             exports,
             linked: commands.linkage.libraries,
             names: OnceLock::new(),
@@ -148,6 +152,10 @@ impl Cache {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_string(), library.clone());
         Ok(library)
+    }
+
+    pub(super) fn is_function(&self, library: &str, addr: u64) -> Result<bool, MachoError> {
+        Ok(self.library(library)?.code.iter().any(|code| code.contains(&addr)))
     }
 
     fn find_export(

@@ -36,8 +36,11 @@ impl Image {
                 continue;
             };
             let owner = cache.owner(std::slice::from_ref(library), &reexport.original)?;
+            let Some((owner, addr)) = owner.filter(|(owner, _)| !is_native(owner)) else {
+                continue;
+            };
             reexport.is_shared = !reexport.original.starts_with(MANGLED_PREFIX)
-                && owner.is_some_and(|(owner, addr)| !is_native(&owner) && cache.is_code(addr));
+                && cache.is_function(&owner, addr)?;
         }
         Ok(())
     }
