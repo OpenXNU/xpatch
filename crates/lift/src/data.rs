@@ -281,7 +281,11 @@ fn push_bytes(fields: &mut Vec<(String, String)>, bytes: &[u8]) {
 fn encode_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 3);
     for byte in bytes {
-        let _ = write!(out, "\\{byte:02X}");
+        if byte.is_ascii_alphanumeric() {
+            out.push(char::from(*byte));
+        } else {
+            let _ = write!(out, "\\{byte:02X}");
+        }
     }
     out
 }

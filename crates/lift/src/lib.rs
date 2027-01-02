@@ -7,6 +7,7 @@ mod data;
 mod exceptions;
 mod fp_environment;
 mod func;
+mod functions;
 mod labels;
 mod module;
 mod plan;

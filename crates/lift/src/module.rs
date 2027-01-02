@@ -2,6 +2,7 @@ use crate::addresses::{Addresses, external_symbol};
 use crate::data::emit_data;
 use crate::fp_environment::strict_functions;
 use crate::func::{self, ModuleCtx};
+use crate::functions::{FUNCTIONS_IN_MEMORY, Functions};
 use crate::plan::{ModulePlan, plan_module};
 use crate::ret_shape::{RetShape, direct_symbol, emit_result_types};
 use crate::undeclared::{Undeclared, find_undeclared};
@@ -21,9 +22,6 @@ const TARGET_HEADER: &str = "\
 target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
 target triple = \"x86_64-apple-macos13.0.0\"
 ";
-
-/// The text of this many functions is in the memory at the same time.
-const FUNCTIONS_IN_MEMORY: usize = 1024;
 
 pub struct LiftOutput {
     pub ir: String,
@@ -121,8 +119,10 @@ pub fn emit_module(
         whole_vectors: options.whole_vectors,
     };
     emit_functions(&mut ir, decoded, places, patches, &ctx, store)?;
-    let mut export_bridges = emit_exports(&mut ir, places, patches, &ctx);
-    let entries = emit_entries(&mut ir, &addresses, callable, &ctx);
+    let mut functions = Functions::new(store);
+    let mut export_bridges = emit_exports(&mut functions, places, patches, &ctx);
+    let entries = emit_entries(&mut ir, &mut functions, &addresses, callable, &ctx);
+    functions.finish();
     let shared_exports = shared::emit_exports(&mut ir, image, &entries, &ctx);
     export_bridges.extend(unexported_bridges(unexported, &pointed));
     Ok(LiftOutput {
@@ -302,36 +302,28 @@ fn emit_functions(
 }
 
 fn emit_exports(
-    ir: &mut IrBuilder,
+    functions: &mut Functions<'_>,
     places: &BTreeMap<String, u64>,
     patches: &BTreeMap<String, PatchSpec>,
     ctx: &ModuleCtx<'_>,
 ) -> Vec<Export> {
     let mut export_bridges = Vec::new();
     for (name, &start) in places {
-        let fplan = &ctx.plan.funcs[&start];
-        match patches.get(name) {
-            Some(p) if !p.calls_original => {}
-            Some(_) => {
-                let sym = original_symbol(name);
-                cpu::emit_cpu_entry(ir, start, &translated_symbol(&sym), fplan);
-                export_bridges.push(Export { symbol: sym, function: name.clone(), visible: true });
-            }
-            None => {
-                cpu::emit_cpu_entry(ir, start, &translated_symbol(name), fplan);
-                export_bridges.push(Export {
-                    symbol: name.clone(),
-                    function: name.clone(),
-                    visible: true,
-                });
-            }
+        let patch = patches.get(name);
+        if patch.is_some_and(|patch| !patch.calls_original) {
+            continue;
         }
+        let symbol = if patch.is_some() { original_symbol(name) } else { name.clone() };
+        let translated = translated_symbol(&symbol);
+        functions.add(|ir| cpu::emit_cpu_entry(ir, start, &translated, &ctx.plan.funcs[&start]));
+        export_bridges.push(Export { symbol, function: name.clone(), visible: true });
     }
     export_bridges
 }
 
 fn emit_entries(
     ir: &mut IrBuilder,
+    functions: &mut Functions<'_>,
     addresses: &Addresses<'_>,
     callable: Callable<'_>,
     ctx: &ModuleCtx<'_>,
@@ -354,14 +346,17 @@ fn emit_entries(
         let cpu_symbol = match ctx.native_layouts.get(&start) {
             Some((name, _)) => {
                 let native = native_symbol(name);
-                pointer_calls::emit_native_entry(ir, start, &native, ctx.convention);
+                let convention = ctx.convention;
+                functions.add(|ir| {
+                    pointer_calls::emit_native_entry(ir, start, &native, convention);
+                });
                 native
             }
             None => {
                 let symbol = translated_symbol(&entry_name(start));
                 let plan = &ctx.plan.funcs[&start];
-                cpu::emit_cpu_entry(ir, start, &symbol, plan);
-                pointer_calls::emit_entry(ir, start, plan, ctx.convention);
+                functions.add(|ir| cpu::emit_cpu_entry(ir, start, &symbol, plan));
+                functions.add(|ir| pointer_calls::emit_entry(ir, start, plan, ctx.convention));
                 symbol
             }
         };
