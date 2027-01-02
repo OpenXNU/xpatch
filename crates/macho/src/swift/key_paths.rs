@@ -22,6 +22,7 @@ const HAS_ARGUMENTS: u32 = 0x8_0000;
 const ID_RESOLUTION: u32 = 0xf;
 const ID_IS_ABSOLUTE: u32 = 3;
 
+const ONCE_ALIGN: u64 = 8;
 const COMPONENTS_OFFSET: u64 = 6 * WORD;
 const BUFFER_BYTES: u32 = 0xff_ffff;
 /// Always zero in the word with the number of bytes.
@@ -40,9 +41,14 @@ impl Metadata<'_> {
                 break;
             }
             let is_name = |target: u64| (names.addr..names.addr + names.size).contains(&target);
+            let environment = self.refs.peek(start + WORD)?;
             let starts_key_path = match self.refs.peek(start)? {
-                Some(once) => self.refs.is_data(once),
-                None => self.refs.peek(start + WORD)?.is_some_and(is_name),
+                Some(once) => {
+                    once.is_multiple_of(ONCE_ALIGN)
+                        && self.refs.is_data(once)
+                        && environment.is_none_or(is_name)
+                }
+                None => environment.is_some_and(is_name),
             };
             let is_key_path = starts_key_path
                 && self.refs.peek(start + 2 * WORD)?.is_some_and(is_name)
