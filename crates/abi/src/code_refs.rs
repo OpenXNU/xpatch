@@ -1,7 +1,7 @@
 use crate::function::{DecodedFn, Message, SymbolAddress, falls_through, thread_var_effects};
 use crate::jump_table::Table;
-use crate::known_values::{Known, SELECTOR, State, evaluate, get, merge, set, step};
-use arm64::{Cond, Reg};
+use crate::known_values::{Known, SELECTOR, State, evaluate, get, limit, merge, step};
+use arm64::Cond;
 use isa::add_sub::AddSub;
 use isa::branch::Branch;
 use isa::{BranchKind, Effects, Insn};
@@ -109,16 +109,20 @@ impl CodeRefs<'_> {
             }
             let branch = now.branch;
             let next = step(self.image, insn, now, state);
-            let mut fall = next;
-            if let (Some((rn, max)), Insn::Branch(Branch::Cond { cond: Cond::Hi, .. })) =
+            let (mut jump, mut fall) = (next, next);
+            if let (Some((rn, max)), Insn::Branch(Branch::Cond { cond, .. })) =
                 (state.compared, insn)
             {
-                set(&mut fall, Reg::from_bits(rn.index().into()), Some(Known::AtMost(max)));
+                match cond {
+                    Cond::Hi => limit(&mut fall, rn, max),
+                    Cond::Ls => limit(&mut jump, rn, max),
+                    _ => {}
+                }
             }
             let targets = f.jump_targets(addr, branch);
             let mut after: Vec<(usize, State)> = targets
                 .iter()
-                .filter_map(|target| Some((*self.index.get(target)?, next)))
+                .filter_map(|target| Some((*self.index.get(target)?, jump)))
                 .collect();
             after.extend(f.next(i, branch).map(|j| (j, fall)));
             for (j, next) in after {

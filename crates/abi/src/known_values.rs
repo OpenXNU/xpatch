@@ -76,12 +76,43 @@ pub(crate) fn merge(old: &mut Option<State>, new: State) -> bool {
         old.compared = None;
     }
     for (old, new) in old.regs.iter_mut().zip(new.regs) {
-        if old.is_some() && *old != new {
-            *old = None;
+        let both = common(*old, new);
+        if *old != both {
+            *old = both;
             changed = true;
         }
     }
     changed
+}
+
+/// The ways to a jump can check the same table with different numbers, or not at all.
+fn common(old: Option<Known>, new: Option<Known>) -> Option<Known> {
+    let larger = |a: Table, b: Table| {
+        let last = a.last.zip(b.last).map(|(a, b)| a.max(b));
+        let (a, b) = (Table { last, ..a }, Table { last, ..b });
+        (a == b).then_some(a)
+    };
+    match (old?, new?) {
+        (Known::AtMost(a), Known::AtMost(b)) => Some(Known::AtMost(a.max(b))),
+        (Known::TableEntry(a), Known::TableEntry(b)) => larger(a, b).map(Known::TableEntry),
+        (
+            Known::TableTarget { base, table: a, shift },
+            Known::TableTarget { base: other_base, table: b, shift: other_shift },
+        ) if (base, shift) == (other_base, other_shift) => {
+            larger(a, b).map(|table| Known::TableTarget { base, table, shift })
+        }
+        (old, new) => (old == new).then_some(old),
+    }
+}
+
+/// The lower 32 bits of the register are not larger than `max`.
+pub(crate) fn limit(state: &mut State, rn: SpReg, max: u64) {
+    let max = match get(state, rn.into()) {
+        None => max,
+        Some(Known::AtMost(known)) => max.min(known),
+        _ => return,
+    };
+    set(state, Reg::from_bits(rn.index().into()), Some(Known::AtMost(max)));
 }
 
 pub(crate) fn get(state: &State, reg: RegSet) -> Option<Known> {
@@ -95,7 +126,7 @@ pub(crate) fn get(state: &State, reg: RegSet) -> Option<Known> {
         .copied()
 }
 
-pub(crate) fn set(state: &mut State, rd: Reg, value: Option<Known>) {
+fn set(state: &mut State, rd: Reg, value: Option<Known>) {
     if let Some(slot) = state.regs.get_mut(usize::from(rd.index())) {
         *slot = value;
     }
@@ -192,8 +223,8 @@ fn evaluate_load(image: &Image, insn: LoadStore, state: &State) -> Option<(Reg, 
             signed,
             rt,
             rn,
-            mode: AddrMode::RegOffset { rm, .. },
-        } => table_entry(state, rn, rm, size.bytes(), signed).map(|value| (rt, value)),
+            mode: AddrMode::RegOffset { rm, shift, .. },
+        } => table_entry(state, rn, rm, shift, size.bytes(), signed).map(|value| (rt, value)),
         LoadStore::Gp {
             load: true,
             size: MemSize::X64,
@@ -236,12 +267,13 @@ fn table_entry(
     state: &State,
     rn: SpReg,
     rm: Reg,
+    shift: u8,
     bytes: u32,
     signed: Option<Width>,
 ) -> Option<Known> {
     let addr = address(state, rn)?;
     let last = match get(state, rm.into()) {
-        Some(Known::AtMost(max)) => Some(max),
+        Some(Known::AtMost(max)) => Some((max << shift) / u64::from(bytes)),
         _ => None,
     };
     let whole = signed != Some(Width::W32);

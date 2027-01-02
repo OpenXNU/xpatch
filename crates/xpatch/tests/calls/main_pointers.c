@@ -67,7 +67,11 @@ void run_types(void *(*find)(const char *), FILE *out)
 	fprintf(out, "%a %a %d ", tiny, restored, F(raised_flags)(1e200, 1e200));
 	fprintf(out, "%d %d\n", F(raised_flags)(0.1, 0.1), F(raised_flags)(2, 2));
 	long value = 77;
-	for (int i = 0; i < 4; i++) fprintf(out, "%ld ", F(checked_switch)(i));
+	for (int i = 0; i < 4; i++) {
+		fprintf(out, "%ld %ld ", F(checked_switch)(i), F(small_switch)(i));
+		fprintf(out, "%ld %ld ", F(twice_checked_switch)(i), F(switch_in_loop)(i));
+		fprintf(out, "%ld ", F(switch_by_offset)(2 * i));
+	}
 	for (long i = 0; i < 4; i++)
 		fprintf(out, "%ld %ld %ld ", F(sum_squares_after)(i), F(sum_squares)(i), F(add_squares)(i, 7));
 	for (long i = 1; i < 5; i++)

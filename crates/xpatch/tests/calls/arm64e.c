@@ -35,6 +35,33 @@ FUNCTION(pointer_switch,
 	"Leven: lsl x0, x0, #1\n ret\n Lodd: neg x0, x0\n ret\n");
 __asm__(".section __DATA,__const\n.p2align 3\nLtargets: .quad Leven, Lodd\n.text\n");
 
+/* `check` goes to 1 with an index in x0, or to 6. The cases are 3, 4 and 5. */
+#define SWITCH(name, check, load, first, table) \
+	FUNCTION(name, \
+		"stp x29, x30, [sp, #-16]!\n adrp x8, L" #name "@PAGE\n add x8, x8, L" #name "@PAGEOFF\n" \
+		check "1: adr x9, 1b\n " load " w10, [x8, x0]\n 2: add x9, x9, x10, lsl #2\n br x9\n" \
+		"3: " first "\n 4: mov x0, #6\n b 7f\n 5: mov x0, #7\n b 7f\n" \
+		"6: mov x0, #0\n 7: ldp x29, x30, [sp], #16\n ret\n"); \
+	__asm__(".section __TEXT,__const\n.p2align 1\nL" #name ": " table "\n.p2align 2\n.text\n")
+
+/* The table ends before the number that leads into the jump itself. */
+SWITCH(small_switch, "cmp x0, #2\n b.ls 1f\n b 6f\n", "ldrb", "mov x0, #5\n b 7f",
+	".byte (3b-1b)/4, (4b-1b)/4, (5b-1b)/4, (2b-1b)/4");
+
+/* The second check is only true on one of the two ways to the jump. */
+SWITCH(twice_checked_switch, "cmp x0, #2\n b.hi 6f\n cmp x0, #1\n b.ls 1f\n", "ldrb",
+	"mov x0, #5\n b 7f", ".byte (3b-1b)/4, (4b-1b)/4, (5b-1b)/4, (2b-1b)/4");
+
+/* The first case jumps back with an index that nothing compares. */
+SWITCH(switch_in_loop, "cmp x0, #1\n b.hi 6f\n", "ldrb", "mov x0, #2\n b 1b",
+	".byte (3b-1b)/4, (4b-1b)/4, (5b-1b)/4, 255");
+
+/* The index counts bytes. The code also uses the address after the table. */
+SWITCH(switch_by_offset,
+	"adrp x11, Lafter@PAGE\n add x11, x11, Lafter@PAGEOFF\n cmp x0, #4\n b.ls 1f\n b 6f\n", "ldrh",
+	"mov x0, #5\n b 7f",
+	".short (3b-1b)/4, (4b-1b)/4, (5b-1b)/4\n Lafter: .short (2b-1b)/4, (2b-1b)/4");
+
 /* The label looks like a second function. The code also uses all bits of v8, and saves it. */
 FUNCTION(label_in_frame,
 	"sub sp, sp, #32\n mov x9, sp\n str q8, [x9, #16]\n str x0, [sp]\n"
@@ -84,6 +111,10 @@ long sum_squares_after(long n) { return squares(n + 1, 0); }
 long sum_squares(long n) { return squares(n, 0); }
 long add_squares(long n, long sum) { return squares(n, sum); }
 long pointer_switch(long n) { return n & 1 ? -n : n * 2; }
+long small_switch(unsigned long n) { return n < 3 ? n + 5 : 0; }
+long twice_checked_switch(unsigned long n) { return n < 3 ? n + 5 : 0; }
+long switch_in_loop(unsigned long n) { return n < 2 ? 7 - n : 0; }
+long switch_by_offset(unsigned long n) { return n < 5 ? n / 2 + 5 : 0; }
 long label_in_frame(long n) { return n * (n + 1) / 2; }
 long checked_frame(long n) { return n; }
 #endif

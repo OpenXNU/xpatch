@@ -105,7 +105,7 @@ clang often turns a `switch` with small cases into a list of `cmp` and `csel` in
 
 ## Jump tables
 
-A `br` that jumps inside the function comes from a `switch`. xpatch follows the constants in the function to find the table that the address was loaded from, reads the targets from it and emits an LLVM `switch`. The table ends after the number of entries that the function checks for with `cmp` and `b.hi`, or at the next address that the library uses. If the table can't be found, the `br` is treated as a call through a pointer.
+A `br` that jumps inside the function comes from a `switch`. xpatch follows the constants in the function to find the table that the address was loaded from, reads the targets from it and emits an LLVM `switch`. The table ends after the number of entries that the function checks for with `cmp` and `b.hi` or `b.ls`, or at the next address that the library uses. If the table can't be found, the `br` is treated as a call through a pointer.
 
 ## Data
 
