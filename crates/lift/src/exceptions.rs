@@ -98,7 +98,9 @@ fn emit_landing_pad(ir: &mut IrBuilder, site: &CallSite) {
 fn clause(handler: &Handler) -> String {
     match handler {
         Handler::Catch { type_info, .. } => format!(" catch ptr {}", type_symbol(type_info)),
-        Handler::AllExcept(types) if types.is_empty() => " filter [0 x ptr] undef".to_string(),
+        Handler::AllExcept(types) if types.is_empty() => {
+            " filter [0 x ptr] zeroinitializer".to_string()
+        }
         Handler::AllExcept(types) => {
             let list: Vec<String> =
                 types.iter().map(|ty| format!("ptr {}", type_symbol(ty))).collect();
