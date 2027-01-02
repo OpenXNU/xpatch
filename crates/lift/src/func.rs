@@ -254,8 +254,14 @@ impl Resolver for FnResolver<'_> {
             return self.emit_jump_table(env, target, targets);
         }
         if tail && let Some(abi) = &self.plan.async_abi {
+            let Some(exit) = abi.exits.get(&env.addr) else {
+                // Only code after a call that never returns has no exit.
+                env.ir.trap();
+                env.terminated = true;
+                return Ok(());
+            };
             let target = env.ir.int_to_ptr(target);
-            self.emit_async_call(env, &target.to_string(), &abi.exits[&env.addr].args, true);
+            self.emit_async_call(env, &target.to_string(), &exit.args, true);
             self.emit_ret(env);
             return Ok(());
         }
@@ -287,8 +293,11 @@ impl FnResolver<'_> {
     /// The memory of this function is gone when the next one runs, so all arguments are values.
     fn emit_async_jump(&mut self, env: &mut LiftEnv, target: u64) -> Result<(), LiftError> {
         let own = self.plan.async_abi.as_ref();
-        let exit = own.and_then(|abi| abi.exits.get(&env.addr));
-        let exit = exit.ok_or_else(|| LiftError::new(env.addr, "unknown stack pointer at exit"))?;
+        let Some(exit) = own.and_then(|abi| abi.exits.get(&env.addr)) else {
+            env.ir.trap();
+            env.terminated = true;
+            return Ok(());
+        };
         let callee = self.ctx.plan.funcs.get(&target).and_then(|plan| plan.async_abi.as_ref());
         let (symbol, args) = match (callee, self.ctx.untyped.get(&target)) {
             (Some(callee), _) => (format!("@{}", direct_symbol(target)), &callee.args),

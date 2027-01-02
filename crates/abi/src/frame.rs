@@ -303,6 +303,9 @@ impl<'a> FrameWalk<'a> {
                 self.exits.insert(addr, sp);
                 self.highest = self.highest.max(sp);
             }
+            None if leaves && self.is_async && branch != BranchKind::Ret => {
+                return Err(PlanError::new(addr, "unknown stack pointer at exit"));
+            }
             Some(sp) if leaves && sp != 0 => {
                 let start = self.f.start;
                 let reason =
