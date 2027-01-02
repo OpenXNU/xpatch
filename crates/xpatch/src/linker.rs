@@ -112,8 +112,11 @@ pub fn link_command(
     let symbols: String = names.map(|name| format!("_{name}\n")).collect();
     fs::write(&exports, symbols).context("write export list")?;
 
-    let mut cmd = Command::new(find_tool("ld64.lld")?);
-    cmd.args(["-arch", "x86_64", "-x", "-adhoc_codesign"]).args(ALIGN_FUNCTIONS);
+    let mut cmd = match &opts.linker {
+        Some(linker) => Command::new(linker),
+        None => lld(opts)?,
+    };
+    cmd.args(["-arch", "x86_64", "-x", "-adhoc_codesign"]);
     match &image.linkage.kind {
         FileKind::Program { stack_bytes, .. } => {
             cmd.arg("-execute");
@@ -131,11 +134,7 @@ pub fn link_command(
     for symbol in RUNTIME_SYMBOLS {
         cmd.args(["-U", symbol]);
     }
-    cmd.arg(format!("--thinlto-jobs={}", opts.runner.threads));
     cmd.arg("-exported_symbols_list").arg(&exports);
-    if let Some(cpu) = &opts.cpu {
-        cmd.args(["-mcpu", cpu]);
-    }
     if has_runtime_sections(image) {
         cmd.args(["-headerpad", HEADER_PAD]);
     }
@@ -149,9 +148,10 @@ pub fn link_command(
     for (i, library) in image.linkage.libraries.iter().enumerate() {
         let stub = compiler.tmp.join(format!("library_{i}.tbd"));
         fs::write(&stub, library_stub(image, library)).context("write library stub")?;
-        let is_reexported = image.reexports.iter().any(|reexport| {
-            !reexport.is_renamed() && image.linkage.library(reexport.library) == Some(library)
-        });
+        let is_reexported = opts.linker.is_none()
+            && image.reexports.iter().any(|reexport| {
+                !reexport.is_renamed() && image.linkage.library(reexport.library) == Some(library)
+            });
         cmd.arg(match library.kind {
             _ if is_reexported => "-reexport_library",
             LinkKind::Required | LinkKind::Upward => "-needed_library",
@@ -160,7 +160,33 @@ pub fn link_command(
         });
         cmd.arg(stub);
     }
+    if opts.linker.is_some() {
+        let names = compiler.tmp.join("reexports");
+        fs::write(&names, reexported_symbols(image)).context("write re-export list")?;
+        cmd.arg("-reexported_symbols_list").arg(names);
+    }
     Ok(cmd)
+}
+
+fn lld(opts: &BuildOpts) -> Result<Command> {
+    let mut cmd = Command::new(find_tool("ld64.lld")?);
+    cmd.args(ALIGN_FUNCTIONS).arg(format!("--thinlto-jobs={}", opts.runner.threads));
+    if let Some(cpu) = &opts.cpu {
+        cmd.args(["-mcpu", cpu]);
+    }
+    Ok(cmd)
+}
+
+/// lld can only export all symbols of another library.
+fn reexported_symbols(image: &Image) -> String {
+    let mut out = String::new();
+    for reexport in image.reexports.iter().filter(|reexport| !reexport.is_renamed()) {
+        out += &format!("_{}\n", reexport.name);
+        if reexport.is_shared {
+            out += &format!("_{}\n", shared_symbol(&reexport.name));
+        }
+    }
+    out
 }
 
 /// 13.0 is stored as 0x000d0000.
@@ -208,9 +234,9 @@ fn library_stub(image: &Image, library: &LinkedLibrary) -> String {
         reexports.filter(|reexport| image.linkage.library(reexport.library) == Some(library));
     let reexports: Vec<_> = reexports.collect();
     symbols.extend(reexports.iter().map(|reexport| reexport.original.as_str()));
-    let renamed = reexports.iter().filter(|reexport| reexport.is_shared && reexport.is_renamed());
+    let reexported = reexports.iter().filter(|reexport| reexport.is_shared);
     let called = symbols.iter().copied().filter(|name| image.foreign_imports.contains(*name));
-    let shared = called.chain(renamed.map(|reexport| reexport.original.as_str()));
+    let shared = called.chain(reexported.map(|reexport| reexport.original.as_str()));
     let shared: Vec<String> = shared.map(shared_symbol).collect();
     symbols.extend(shared.iter().map(String::as_str));
     let list = |names: &BTreeSet<&str>| {

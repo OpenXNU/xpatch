@@ -143,6 +143,9 @@ struct BuildArgs {
     #[arg(short = 'O', long, value_name = "LEVEL", default_value_t = MAX_OPT_LEVEL,
           value_parser = clap::value_parser!(u8).range(0..=i64::from(MAX_OPT_LEVEL)))]
     opt_level: u8,
+    /// Link with Apple's ld at this path instead of lld, for libraries in a shared cache
+    #[arg(long, value_name = "PATH")]
+    linker: Option<PathBuf>,
     /// How many threads to use. The default is one for each core
     #[arg(short, long)]
     jobs: Option<NonZero<usize>>,
@@ -216,6 +219,7 @@ impl BuildArgs {
             verbose: self.verbose,
             trap_unsupported: self.trap_unsupported,
             libcxx: None,
+            linker: self.linker,
             is_bundle: false,
         })
     }

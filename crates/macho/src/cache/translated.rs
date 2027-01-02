@@ -36,7 +36,7 @@ impl Image {
             }
         }
         self.foreign_imports.extend(translated);
-        for reexport in self.reexports.iter_mut().filter(|reexport| reexport.is_renamed()) {
+        for reexport in &mut self.reexports {
             let Some(library) = self.linkage.library(reexport.library) else {
                 continue;
             };

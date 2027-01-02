@@ -220,6 +220,7 @@ You can pass function pointers to a patch or return them. If the type of the poi
 * `--libcxx <library>`: use a [translated libc++](#c) for C++ code.
 * `--no-lto`: disable link-time optimization.
 * `--opt-level <0|1|2>`: lower levels build much faster, but the library is slower. Use them while you try out patches. They also disable link-time optimization. The default is 2.
+* `--linker <path>`: link with Apple's `ld` instead of lld. Libraries need this to go into a shared cache, and it only works on a Mac.
 * `--jobs <n>`: the number of threads. By default, xpatch uses one for each core. The library does not depend on it.
 * `--verbose`: list all undeclared functions that are used through pointers.
 

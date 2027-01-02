@@ -39,6 +39,8 @@ pub struct BuildOpts {
     pub verbose: bool,
     pub trap_unsupported: bool,
     pub libcxx: Option<Libcxx>,
+    /// Apple's `ld`, which is used instead of lld.
+    pub linker: Option<PathBuf>,
     /// All files that use the exported functions are translated too.
     pub is_bundle: bool,
 }
