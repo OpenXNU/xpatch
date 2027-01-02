@@ -68,6 +68,7 @@ fn inline_calls(
     f.has_async_frame |= calls.into_iter().any(|target| async_frames.contains(&target));
     let end = f.insns.last().map(|&(addr, _)| addr + INSN_BYTES);
     let mut free = f.free_address();
+    let most_insns = f.insns.len() + MAX_COPIED_INSNS;
     let mut i = 0;
     while let Some(&(addr, insn)) = f.insns.get(i) {
         i += 1;
@@ -79,7 +80,7 @@ fn inline_calls(
         let Some(body) = bodies.get(&target) else {
             continue;
         };
-        if f.insns.len() > MAX_COPIED_INSNS {
+        if f.insns.len() > most_insns {
             return Err(PlanError::new(f.start, "outlined functions call each other"));
         }
         f.built_addresses = None;

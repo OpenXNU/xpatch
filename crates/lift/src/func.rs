@@ -39,7 +39,8 @@ pub fn emit_direct_fn(
     plan: &FnPlan,
     ctx: &ModuleCtx<'_>,
 ) -> Result<(), LiftError> {
-    let shape = RetShape::new(plan.live_out);
+    let is_async = plan.async_abi.is_some();
+    let shape = RetShape::new(if is_async { RegSet::EMPTY } else { plan.live_out });
     let exceptions = ctx.exceptions.get(&f.start);
     let personality = exceptions
         .map(|table| format!(" personality ptr {}", external_symbol(&table.personality)))

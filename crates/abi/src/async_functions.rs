@@ -1,7 +1,8 @@
 use crate::function::DecodedFn;
 use crate::register_use::{Use, spread};
 use arm64::PhysReg;
-use isa::{BranchKind, Effects};
+use isa::branch::Branch;
+use isa::{BranchKind, Effects, Insn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An async function gets its context here. For other functions it belongs to the caller.
@@ -18,7 +19,7 @@ pub(crate) fn find_async_functions(
 ) -> BTreeSet<u64> {
     let mut found: BTreeSet<u64> = funcs
         .values()
-        .filter(|f| listed.contains(&f.start) || f.has_async_frame)
+        .filter(|f| listed.contains(&f.start) && !is_shared_return(f) || f.has_async_frame)
         .map(|f| f.start)
         .collect();
     let called: BTreeSet<u64> = effects
@@ -44,6 +45,11 @@ pub(crate) fn find_async_functions(
             || used.jumps.iter().any(|target| imported.contains(target) || is_async(target))
     });
     found
+}
+
+/// The linker merges all functions that only return, and that works the same for both kinds.
+fn is_shared_return(f: &DecodedFn) -> bool {
+    matches!(f.insns[..], [(_, Insn::Branch(Branch::Ret { .. }))])
 }
 
 /// Only async functions can jump to other ones, because those need a context of their own.
